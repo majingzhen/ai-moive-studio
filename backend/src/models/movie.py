@@ -121,7 +121,9 @@ class MovieShot(BaseModel):
     
     # 关键帧资源
     keyframe_url = Column(String(500), comment="分镜关键帧图片URL")
-    
+    keyframe_status = Column(String(20), default="pending", index=True, comment="关键帧生成状态: pending/generating/completed/failed")
+    keyframe_error_message = Column(Text, nullable=True, comment="关键帧生成失败错误信息")
+
     # 关系
     scene = relationship("MovieScene", back_populates="shots")
     generation_history = relationship(

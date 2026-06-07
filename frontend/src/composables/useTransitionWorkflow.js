@@ -12,6 +12,7 @@ export function useTransitionWorkflow() {
     const creating = ref(false)
     const generating = ref(false)
     const generatingIds = ref(new Set()) // 跟踪单个生成状态
+    const transitionStats = ref(null) // 过渡视频统计数据
 
     const loadTransitions = async (scriptId) => {
         if (!scriptId) return
@@ -49,12 +50,13 @@ export function useTransitionWorkflow() {
         }
     }
 
-    const generateTransitionVideos = async (scriptId, apiKeyId, videoModel) => {
+    const generateTransitionVideos = async (scriptId, apiKeyId, videoModel, mode = 'all') => {
         generating.value = true
         try {
             const response = await movieService.generateTransitionVideos(scriptId, {
                 api_key_id: apiKeyId,
-                video_model: videoModel
+                video_model: videoModel,
+                mode
             })
 
             if (response.task_id) {
@@ -126,16 +128,39 @@ export function useTransitionWorkflow() {
         }
     }
 
+    const loadTransitionStats = async (scriptId) => {
+        try {
+            const stats = await movieService.getTransitionStats(scriptId)
+            transitionStats.value = stats
+            return stats
+        } catch (error) {
+            console.error('加载过渡视频统计失败:', error)
+            return null
+        }
+    }
+
+    const continueTransitionVideos = async (scriptId, apiKeyId, videoModel) => {
+        return generateTransitionVideos(scriptId, apiKeyId, videoModel, 'continue')
+    }
+
+    const retryFailedTransitionVideos = async (scriptId, apiKeyId, videoModel) => {
+        return generateTransitionVideos(scriptId, apiKeyId, videoModel, 'retry_failed')
+    }
+
     return {
         transitions,
         creating,
         generating,
         generatingIds,
+        transitionStats,
         loadTransitions,
         createTransitions,
         generateTransitionVideos,
         updateTransitionPrompt,
         generateSingleVideo,
-        deleteTransition
+        deleteTransition,
+        loadTransitionStats,
+        continueTransitionVideos,
+        retryFailedTransitionVideos
     }
 }

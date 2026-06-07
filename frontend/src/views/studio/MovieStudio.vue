@@ -358,12 +358,12 @@ const handleExtractSingleSceneShots = async (sceneId, apiKeyId, model) => {
 }
 
 
-const handleBatchGenerateKeyframes = async (apiKeyId, model) => {
+const handleBatchGenerateKeyframes = async (apiKeyId, model, mode = 'all') => {
   if (!sceneWorkflow.script.value?.id) {
     ElMessage.warning('请先提取场景')
     return
   }
-  await shotWorkflow.generateKeyframes(sceneWorkflow.script.value.id, apiKeyId, model, sceneWorkflow.loadScript)
+  await shotWorkflow.generateKeyframes(sceneWorkflow.script.value.id, apiKeyId, model, sceneWorkflow.loadScript, mode)
 }
 
 const handleGenerateSingleKeyframe = async (shotId, apiKeyId, model, prompt) => {

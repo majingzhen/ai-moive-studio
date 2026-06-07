@@ -3,7 +3,7 @@
     <div class="panel-header">
       <h3>过渡视频</h3>
       <div class="actions">
-        <el-button 
+        <el-button
           type="primary"
           :loading="creating"
           :disabled="!canCreate"
@@ -11,7 +11,24 @@
         >
           批量创建
         </el-button>
-        <el-button 
+        <el-button
+          type="success"
+          :loading="generating"
+          :disabled="transitions.length === 0"
+          @click="handleContinueClick"
+        >
+          继续生成未完成项
+        </el-button>
+        <el-button
+          v-if="hasFailedTransitions"
+          type="warning"
+          :loading="generating"
+          :disabled="transitions.length === 0"
+          @click="handleRetryFailedClick"
+        >
+          重试失败项
+        </el-button>
+        <el-button
           type="success"
           :loading="generating"
           :disabled="transitions.length === 0"
@@ -198,7 +215,7 @@
     <!-- 批量生成视频对话框 -->
     <el-dialog
       v-model="showBatchGenerateDialog"
-      title="批量生成过渡视频"
+      :title="batchGenerateMode === 'continue' ? '继续生成未完成项' : batchGenerateMode === 'retry_failed' ? '重试失败项' : '批量生成过渡视频'"
       width="500px"
     >
       <el-form :model="batchGenerateFormData" label-width="100px">
@@ -414,7 +431,9 @@ const {
   generateTransitionVideos,
   updateTransitionPrompt,
   generateSingleVideo,
-  deleteTransition
+  deleteTransition,
+  continueTransitionVideos,
+  retryFailedTransitionVideos
 } = useTransitionWorkflow()
 
 // 刷新状态
@@ -473,6 +492,13 @@ const regeneratingPromptIds = ref(new Set())
 const canCreate = computed(() => {
   return props.apiKeys && props.apiKeys.length > 0
 })
+
+const hasFailedTransitions = computed(() => {
+  return transitions.value.some(t => t.status === 'failed')
+})
+
+// 批量生成模式
+const batchGenerateMode = ref('all')
 
 // 监听API Key变化加载模型
 watch(() => createFormData.value.apiKeyId, async (newKeyId) => {
@@ -599,6 +625,25 @@ const handleCreateConfirm = async () => {
 
 // 批量生成
 const handleBatchGenerateClick = () => {
+  batchGenerateMode.value = 'all'
+  batchGenerateFormData.value = {
+    apiKeyId: props.apiKeys[0]?.id || '',
+    videoModel: 'veo3.1-components'
+  }
+  showBatchGenerateDialog.value = true
+}
+
+const handleContinueClick = () => {
+  batchGenerateMode.value = 'continue'
+  batchGenerateFormData.value = {
+    apiKeyId: props.apiKeys[0]?.id || '',
+    videoModel: 'veo3.1-components'
+  }
+  showBatchGenerateDialog.value = true
+}
+
+const handleRetryFailedClick = () => {
+  batchGenerateMode.value = 'retry_failed'
   batchGenerateFormData.value = {
     apiKeyId: props.apiKeys[0]?.id || '',
     videoModel: 'veo3.1-components'
@@ -610,7 +655,7 @@ const handleBatchGenerateConfirm = async () => {
   if (!batchGenerateFormData.value.apiKeyId || !batchGenerateFormData.value.videoModel) {
     return
   }
-  await generateTransitionVideos(props.scriptId, batchGenerateFormData.value.apiKeyId, batchGenerateFormData.value.videoModel)
+  await generateTransitionVideos(props.scriptId, batchGenerateFormData.value.apiKeyId, batchGenerateFormData.value.videoModel, batchGenerateMode.value)
   showBatchGenerateDialog.value = false
 }
 

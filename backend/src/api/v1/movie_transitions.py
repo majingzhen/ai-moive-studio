@@ -2,8 +2,9 @@
 电影过渡视频相关API路由
 """
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import joinedload
 
 from src.core.database import get_db
 from src.core.logging import get_logger
@@ -13,6 +14,30 @@ from src.api.schemas.movie import TransitionGenerateRequest, TransitionResponse,
 
 logger = get_logger(__name__)
 router = APIRouter()
+
+
+@router.get("/scripts/{script_id}/transition-stats", summary="获取过渡视频状态统计")
+async def get_transition_stats(
+    script_id: str,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_required)
+):
+    """获取剧本下所有过渡视频的各状态计数"""
+    from src.models.movie import MovieScript
+    from src.models.chapter import Chapter
+    from src.services.transition_service import TransitionService
+
+    # 校验 script 归属当前用户
+    script = await db.get(MovieScript, script_id, options=[
+        joinedload(MovieScript.chapter).joinedload(Chapter.project)
+    ])
+    if not script:
+        raise HTTPException(status_code=404, detail="剧本不存在")
+    if str(script.chapter.project.owner_id) != str(current_user.id):
+        raise HTTPException(status_code=403, detail="无权访问此剧本")
+
+    stats = await TransitionService.get_transition_stats(db, script_id)
+    return stats
 
 @router.get("/scripts/{script_id}/transitions", summary="获取剧本的过渡列表")
 async def get_transitions(
@@ -190,7 +215,7 @@ async def generate_transition_videos(
 ):
     """批量生成剧本所有过渡视频"""
     from src.tasks.movie import movie_generate_transition_videos
-    task = movie_generate_transition_videos.delay(script_id, req.api_key_id, req.video_model)
+    task = movie_generate_transition_videos.delay(script_id, req.api_key_id, req.video_model, req.mode)
     return {"task_id": task.id, "message": "过渡视频生成任务已提交"}
 
 @router.post("/transitions/{transition_id}/generate-video", summary="生成单个过渡视频")

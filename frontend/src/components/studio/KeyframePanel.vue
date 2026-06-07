@@ -3,7 +3,24 @@
     <div class="panel-header">
       <h3>关键帧生成</h3>
       <div class="actions">
-        <el-button 
+        <el-button
+          type="success"
+          :loading="batchGenerating"
+          :disabled="batchGenerating || generatingIds.size > 0"
+          @click="handleContinueClick"
+        >
+          继续生成未完成项
+        </el-button>
+        <el-button
+          v-if="hasFailedItems"
+          type="warning"
+          :loading="batchGenerating"
+          :disabled="batchGenerating || generatingIds.size > 0"
+          @click="handleRetryFailedClick"
+        >
+          重试失败项
+        </el-button>
+        <el-button
           type="primary"
           :loading="batchGenerating"
           :disabled="!canGenerate || batchGenerating || generatingIds.size > 0"
@@ -85,6 +102,15 @@
                   <el-icon><ZoomIn /></el-icon>
                 </div>
               </div>
+              <div v-else-if="shot.keyframe_status === 'generating' || generatingIds.has(shot.id)" class="keyframe-placeholder generating">
+                <el-icon :size="40" class="is-loading"><Loading /></el-icon>
+                <p>生成中...</p>
+              </div>
+              <div v-else-if="shot.keyframe_status === 'failed'" class="keyframe-placeholder error">
+                <el-icon :size="40" color="#f56c6c"><CircleClose /></el-icon>
+                <p class="error-text">生成失败</p>
+                <p v-if="shot.keyframe_error_message" class="error-message">{{ shot.keyframe_error_message }}</p>
+              </div>
               <div v-else class="keyframe-placeholder">
                 <el-icon :size="40"><Picture /></el-icon>
                 <p>待生成关键帧</p>
@@ -112,7 +138,7 @@
     <!-- 批量生成对话框 -->
     <el-dialog
       v-model="showBatchDialog"
-      title="批量生成关键帧"
+      :title="batchMode === 'continue' ? '继续生成未完成项' : batchMode === 'retry_failed' ? '重试失败项' : '批量生成关键帧'"
       width="500px"
     >
       <el-form :model="batchFormData" label-width="100px">
@@ -236,10 +262,11 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
-import { Picture, ZoomIn, Clock } from '@element-plus/icons-vue'
+import { ref, computed, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Picture, ZoomIn, Clock, Loading, CircleClose } from '@element-plus/icons-vue'
 import GenerationHistoryPanel from '@/components/GenerationHistoryPanel.vue'
+import movieService from '@/services/movie'
 import api from '@/services/api'
 
 const props = defineProps({
@@ -268,6 +295,16 @@ const props = defineProps({
 const emit = defineEmits(['batch-generate', 'generate-keyframe', 'refresh'])
 
 const activeScenes = ref([])
+
+// 批量生成模式: 'all' | 'continue' | 'retry_failed'
+const batchMode = ref('all')
+
+// 是否有失败项
+const hasFailedItems = computed(() => {
+  return props.sceneGroups.some(group =>
+    group.shots.some(shot => shot.keyframe_status === 'failed')
+  )
+})
 
 // 批量生成
 const showBatchDialog = ref(false)
@@ -359,6 +396,25 @@ watch(() => keyframeFormData.value.apiKeyId, async (newKeyId) => {
 })
 
 const handleBatchGenerateClick = () => {
+  batchMode.value = 'all'
+  batchFormData.value = {
+    apiKeyId: props.apiKeys[0]?.id || '',
+    model: ''
+  }
+  showBatchDialog.value = true
+}
+
+const handleContinueClick = async () => {
+  batchMode.value = 'continue'
+  batchFormData.value = {
+    apiKeyId: props.apiKeys[0]?.id || '',
+    model: ''
+  }
+  showBatchDialog.value = true
+}
+
+const handleRetryFailedClick = async () => {
+  batchMode.value = 'retry_failed'
   batchFormData.value = {
     apiKeyId: props.apiKeys[0]?.id || '',
     model: ''
@@ -370,7 +426,7 @@ const handleBatchDialogConfirm = () => {
   if (!batchFormData.value.apiKeyId || !batchFormData.value.model) {
     return
   }
-  emit('batch-generate', batchFormData.value.apiKeyId, batchFormData.value.model)
+  emit('batch-generate', batchFormData.value.apiKeyId, batchFormData.value.model, batchMode.value)
   showBatchDialog.value = false
 }
 
@@ -591,6 +647,36 @@ const handlePreviewImage = (url) => {
 .keyframe-placeholder p {
   margin: 8px 0 0 0;
   font-size: 13px;
+}
+
+.keyframe-placeholder.generating {
+  background: #ecf5ff;
+  border: 1px dashed #409eff;
+  color: #409eff;
+}
+
+.keyframe-placeholder.error {
+  background: #fef0f0;
+  border: 1px solid #fde2e2;
+}
+
+.keyframe-placeholder .error-text {
+  color: #f56c6c;
+  font-weight: 500;
+}
+
+.keyframe-placeholder .error-message {
+  margin-top: 4px;
+  padding: 4px 12px;
+  background: #fff;
+  border-radius: 4px;
+  color: #606266;
+  font-size: 12px;
+  max-width: 90%;
+  text-align: center;
+  word-break: break-word;
+  max-height: 40px;
+  overflow: hidden;
 }
 
 :deep(.el-collapse-item__header) {

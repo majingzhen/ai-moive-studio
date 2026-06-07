@@ -538,17 +538,21 @@ class TransitionService(BaseService):
         self,
         script_id: str,
         api_key_id: str,
-        video_model: str
+        video_model: str,
+        mode: str = "all"
     ) -> dict:
         """
         批量生成过渡视频
         使用独立的数据库会话避免并发冲突
-        
+
         Args:
             script_id: 剧本ID
             api_key_id: API Key ID
             video_model: 视频模型名称
-            
+            mode: 批量模式
+              - "all" / "continue": 处理 pending + failed（跳过 completed 和 processing）
+              - "retry_failed": 仅处理 failed
+
         Returns:
             dict: 生成统计信息
         """
@@ -572,20 +576,45 @@ class TransitionService(BaseService):
         api_key_service = APIKeyService(self.db_session)
         api_key = await api_key_service.get_api_key_by_id(api_key_id, str(user_id))
         
-        # 3. 查询所有pending状态且有提示词的过渡（在主会话中）
-        stmt = select(MovieShotTransition).where(
-            MovieShotTransition.script_id == script_id,
-            MovieShotTransition.status == "pending",
-            MovieShotTransition.video_prompt.isnot(None)
+        # 3. 查询待处理的过渡（根据mode过滤）
+        if mode == "retry_failed":
+            stmt = select(MovieShotTransition).where(
+                MovieShotTransition.script_id == script_id,
+                MovieShotTransition.status == "failed",
+                MovieShotTransition.video_prompt.isnot(None)
+            )
+        else:
+            # all / continue: 处理 pending + failed
+            stmt = select(MovieShotTransition).where(
+                MovieShotTransition.script_id == script_id,
+                MovieShotTransition.status.in_(["pending", "failed"]),
+                MovieShotTransition.video_prompt.isnot(None)
+            )
+
+        # 统计跳过数量
+        stmt_total = select(MovieShotTransition).where(
+            MovieShotTransition.script_id == script_id
         )
+        total_result = await self.db_session.execute(stmt_total)
+        total_count = len(total_result.scalars().all())
+
         result = await self.db_session.execute(stmt)
         transitions = result.scalars().all()
+
+        skipped_count = total_count - len(transitions)
         
         if not transitions:
             logger.info("没有待生成的过渡视频")
-            return {"total": 0, "success": 0, "failed": 0, "message": "没有待生成的过渡"}
-        
+            return {"total": 0, "success": 0, "failed": 0, "skipped": skipped_count, "message": "没有待生成的过渡"}
+
         logger.info(f"找到 {len(transitions)} 个待生成的过渡视频")
+
+        # 重置 failed 状态的过渡，以便重新提交
+        for t in transitions:
+            if t.status == "failed":
+                t.status = "pending"
+                t.error_message = None
+        await self.db_session.commit()
         
         # 4. 提取过渡数据（避免在协程中访问ORM对象）
         transition_data_list = []
@@ -647,13 +676,35 @@ class TransitionService(BaseService):
         success_count = sum(1 for r in results if r["success"])
         failed_count = len(results) - success_count
         
-        logger.info(f"批量生成完成: 总计 {len(results)}, 成功 {success_count}, 失败 {failed_count}")
+        logger.info(f"批量生成完成: 总计 {len(results)}, 成功 {success_count}, 失败 {failed_count}, 跳过 {skipped_count}")
         return {
             "total": len(results),
             "success": success_count,
-            "failed": failed_count
+            "failed": failed_count,
+            "skipped": skipped_count
         }
 
+
+    @staticmethod
+    async def get_transition_stats(db_session, script_id: str) -> dict:
+        """获取过渡视频各状态的统计数据"""
+        from sqlalchemy import func
+
+        stmt = (
+            select(MovieShotTransition.status, func.count(MovieShotTransition.id))
+            .where(MovieShotTransition.script_id == script_id)
+            .group_by(MovieShotTransition.status)
+        )
+        result = await db_session.execute(stmt)
+        rows = result.all()
+
+        stats = {"total": 0, "pending": 0, "processing": 0, "completed": 0, "failed": 0}
+        for status, count in rows:
+            key = status if status in stats else "pending"
+            stats[key] = count
+            stats["total"] += count
+
+        return stats
 
     async def sync_transition_video_status(self, api_key_id: str = None) -> dict:
         """

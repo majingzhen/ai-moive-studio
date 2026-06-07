@@ -137,14 +137,14 @@ async def movie_generate_character_avatar(
     name="movie.generate_keyframes"
 )
 @async_task_decorator
-async def movie_generate_keyframes(db_session: AsyncSession, self, script_id: str, api_key_id: str, model: str = None):
+async def movie_generate_keyframes(db_session: AsyncSession, self, script_id: str, api_key_id: str, model: str = None, mode: str = "all"):
     """批量生成关键帧的 Celery 任务"""
     from src.services.visual_identity_service import VisualIdentityService
-    logger.info(f"Celery任务开始: movie_generate_keyframes (script_id={script_id})")
-    
+    logger.info(f"Celery任务开始: movie_generate_keyframes (script_id={script_id}, mode={mode})")
+
     service = VisualIdentityService(db_session)
-    stats = await service.batch_generate_keyframes(script_id, api_key_id, model)
-    
+    stats = await service.batch_generate_keyframes(script_id, api_key_id, model, mode=mode)
+
     logger.info(f"Celery任务完成: movie_generate_keyframes")
     return stats
 
@@ -172,19 +172,20 @@ async def movie_generate_single_keyframe(db_session: AsyncSession, self, shot_id
 )
 @async_task_decorator
 async def movie_generate_transition_videos(
-    db_session: AsyncSession, 
-    self, 
-    script_id: str, 
-    api_key_id: str, 
-    video_model: str
+    db_session: AsyncSession,
+    self,
+    script_id: str,
+    api_key_id: str,
+    video_model: str,
+    mode: str = "all"
 ):
     """批量生成过渡视频的 Celery 任务"""
     from src.services.transition_service import TransitionService
-    logger.info(f"Celery任务开始: movie_generate_transition_videos (script_id={script_id})")
-    
+    logger.info(f"Celery任务开始: movie_generate_transition_videos (script_id={script_id}, mode={mode})")
+
     service = TransitionService(db_session)
-    result = await service.batch_generate_transition_videos(script_id, api_key_id, video_model)
-    
+    result = await service.batch_generate_transition_videos(script_id, api_key_id, video_model, mode=mode)
+
     logger.info(f"Celery任务完成: movie_generate_transition_videos, 结果: {result}")
     return result
 

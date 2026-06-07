@@ -134,6 +134,13 @@ export const movieService = {
         return post(`/movie/scripts/${scriptId}/generate-keyframes`, data)
     },
 
+    /**
+     * 获取关键帧状态统计
+     */
+    getKeyframeStats(scriptId) {
+        return get(`/movie/scripts/${scriptId}/keyframe-stats`)
+    },
+
     // ==================== 过渡视频管理 ====================
 
     /**
@@ -162,6 +169,13 @@ export const movieService = {
      */
     getTransitions(scriptId) {
         return get(`/movie/scripts/${scriptId}/transitions`)
+    },
+
+    /**
+     * 获取过渡视频状态统计
+     */
+    getTransitionStats(scriptId) {
+        return get(`/movie/scripts/${scriptId}/transition-stats`)
     },
 
     /**

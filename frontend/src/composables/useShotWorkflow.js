@@ -12,6 +12,7 @@ export function useShotWorkflow(script) {
     const generatingKeyframes = ref(new Set()) // 使用Set跟踪多个并发生成
     const extractingScenes = ref(new Set()) // 跟踪正在提取的场景
     const batchGenerating = ref(false) // 批量生成loading状态
+    const keyframeStats = ref(null) // 关键帧统计数据
 
     const allShots = computed(() => {
         if (!script.value?.scenes) return []
@@ -58,12 +59,13 @@ export function useShotWorkflow(script) {
         }
     }
 
-    const generateKeyframes = async (scriptId, apiKeyId, model, loadScript) => {
-        batchGenerating.value = true // 设置loading状态
+    const generateKeyframes = async (scriptId, apiKeyId, model, loadScript, mode = 'all') => {
+        batchGenerating.value = true
         try {
             const response = await movieService.generateKeyframes(scriptId, {
                 api_key_id: apiKeyId,
-                model
+                model,
+                mode
             })
 
             if (response.task_id) {
@@ -159,6 +161,25 @@ export function useShotWorkflow(script) {
         }
     }
 
+    const loadKeyframeStats = async (scriptId) => {
+        try {
+            const stats = await movieService.getKeyframeStats(scriptId)
+            keyframeStats.value = stats
+            return stats
+        } catch (error) {
+            console.error('加载关键帧统计失败:', error)
+            return null
+        }
+    }
+
+    const continueKeyframes = async (scriptId, apiKeyId, model, loadScript) => {
+        return generateKeyframes(scriptId, apiKeyId, model, loadScript, 'continue')
+    }
+
+    const retryFailedKeyframes = async (scriptId, apiKeyId, model, loadScript) => {
+        return generateKeyframes(scriptId, apiKeyId, model, loadScript, 'retry_failed')
+    }
+
     return {
         allShots,
         sceneGroups,
@@ -166,9 +187,13 @@ export function useShotWorkflow(script) {
         generatingKeyframes,
         extractingScenes,
         batchGenerating,
+        keyframeStats,
         extractShots,
         extractSingleSceneShots,
         generateKeyframes,
-        generateSingleKeyframe
+        generateSingleKeyframe,
+        loadKeyframeStats,
+        continueKeyframes,
+        retryFailedKeyframes
     }
 }

@@ -61,6 +61,10 @@ async def _generate_keyframe_worker(
     
     async with semaphore:
         try:
+            # 设置生成中状态
+            shot.keyframe_status = "generating"
+            shot.keyframe_error_message = None
+
             # 1. 构建专业提示词（包含场景、分镜、角色信息、上一帧信息）
             from src.services.keyframe_prompt_builder import KeyframePromptBuilder
             
@@ -137,6 +141,8 @@ async def _generate_keyframe_worker(
 
             # 4. 更新对象属性 (不 Commit) - 使用新的keyframe_url字段
             shot.keyframe_url = object_key
+            shot.keyframe_status = "completed"
+            shot.keyframe_error_message = None
             
             # 5. 创建生成历史记录
             # 使用传入的db_session而不是object_session
@@ -159,6 +165,8 @@ async def _generate_keyframe_worker(
             
         except Exception as e:
             logger.error(f'[批量生成] Worker 生成关键帧失败 [shot_id={shot.id}]: {e}')
+            shot.keyframe_status = "failed"
+            shot.keyframe_error_message = str(e)[:500]
             return False
 
 
@@ -260,11 +268,17 @@ class VisualIdentityService(BaseService):
     # Removed: generate_shot_last_frame - obsolete, shots now only have single keyframe
     # Removed: regenerate_shot_keyframe - use generate_shot_keyframe instead
 
-    async def batch_generate_keyframes(self, script_id: str, api_key_id: str, model: Optional[str] = None) -> dict:
+    async def batch_generate_keyframes(self, script_id: str, api_key_id: str, model: Optional[str] = None, mode: str = "all") -> dict:
         """
         批量为剧本下的所有分镜生成关键帧
         新架构：按场景分组，场景并发处理，场景内分镜顺序处理
         每个场景使用独立的数据库会话，避免连接冲突
+
+        Args:
+            mode: 批量模式
+              - "all": 处理所有未完成的 (pending + failed)
+              - "continue": 同 all
+              - "retry_failed": 仅处理失败的
         """
         from src.core.database import get_async_db
         from sqlalchemy.orm import joinedload
@@ -290,10 +304,18 @@ class VisualIdentityService(BaseService):
         api_key_service = APIKeyService(self.db_session)
         api_key = await api_key_service.get_api_key_by_id(api_key_id, str(user_id))
 
-        # 5. 按场景分组待处理的分镜
+        # 5. 按场景分组待处理的分镜（根据mode过滤）
         scene_shot_groups = {}
+        total_all = 0
+        skipped_count = 0
         for scene in script.scenes:
-            pending_shots = [shot for shot in scene.shots if not shot.keyframe_url]
+            total_all += len(scene.shots)
+            if mode == "retry_failed":
+                pending_shots = [shot for shot in scene.shots if shot.keyframe_status == "failed"]
+            else:
+                # all / continue: 处理 pending + failed（跳过 completed 和 generating）
+                pending_shots = [shot for shot in scene.shots if shot.keyframe_status in ("pending", "failed")]
+            skipped_count += len(scene.shots) - len(pending_shots)
             if pending_shots:
                 scene_shot_groups[scene.id] = {
                     'scene': scene,
@@ -303,7 +325,7 @@ class VisualIdentityService(BaseService):
         
         # 6. 无任务则返回
         if not scene_shot_groups:
-            return {"total": 0, "success": 0, "failed": 0, "message": "所有分镜已有关键帧"}
+            return {"total": 0, "success": 0, "failed": 0, "skipped": skipped_count, "message": "没有需要处理的分镜"}
 
         # 7. 定义场景处理函数（每个场景使用独立的数据库会话）
         worker_semaphore = asyncio.Semaphore(20)  # API调用并发限制
@@ -401,13 +423,14 @@ class VisualIdentityService(BaseService):
         
         total_tasks = sum(len(sdata['shots']) for sdata in scene_shot_groups.values())
         
-        logger.info(f"批量关键帧生成完成: 总计 {total_tasks}, 成功 {total_success}, 失败 {total_failed}")
-        
+        logger.info(f"批量关键帧生成完成: 总计 {total_tasks}, 成功 {total_success}, 失败 {total_failed}, 跳过 {skipped_count}")
+
         return {
             "total": total_tasks,
             "success": total_success,
             "failed": total_failed,
-            "message": f"批量生成完成: 成功 {total_success}, 失败 {total_failed}"
+            "skipped": skipped_count,
+            "message": f"批量生成完成: 成功 {total_success}, 失败 {total_failed}, 跳过 {skipped_count}"
         }
 
 
@@ -558,61 +581,88 @@ class VisualIdentityService(BaseService):
         # 5. 生成图像
         logger.info(f"开始生成关键帧: shot_id={shot_id}, model={model}, 参考图数量={len(reference_images)}")
 
-        if reference_images:
-
-            result = await provider.generate_image(
-
-                prompt=final_prompt,
-
-                model=model,
-
-                reference_images=reference_images
-
-            )
-
-        else:
-
-            result = await provider.generate_image(
-
-                prompt=final_prompt,
-
-                model=model
-
-            )
-
-        # 6. 提取并上传图片（使用通用工具函数，支持base64格式）
-        from src.utils.image_utils import extract_and_upload_image
-        
-        object_key = await extract_and_upload_image(
-            result=result,
-            user_id=user_id,
-            metadata={"shot_id": str(shot_id)}
-        )
-        
-        logger.info(f"图片已上传到存储: {object_key}")
-        
-        # 7. 更新分镜
-        shot.keyframe_url = object_key
-        
-        # 8. 创建生成历史记录
-        from src.services.generation_history_service import GenerationHistoryService
-        from src.models.movie import GenerationType, MediaType
-        
-        history_service = GenerationHistoryService(self.db_session)
-        await history_service.create_history(
-            resource_type=GenerationType.SHOT_KEYFRAME,
-            resource_id=str(shot.id),
-            result_url=object_key,
-            prompt=final_prompt,
-            media_type=MediaType.IMAGE,
-            model=model,
-            api_key_id=str(api_key.id) if api_key else None
-        )
-        
+        # 设置生成中状态
+        shot.keyframe_status = "generating"
+        shot.keyframe_error_message = None
         await self.db_session.commit()
-        
-        logger.info(f"关键帧生成完成: shot_id={shot_id}")
-        return object_key
+
+        try:
+            if reference_images:
+                result = await provider.generate_image(
+                    prompt=final_prompt,
+                    model=model,
+                    reference_images=reference_images
+                )
+            else:
+                result = await provider.generate_image(
+                    prompt=final_prompt,
+                    model=model
+                )
+
+            # 6. 提取并上传图片（使用通用工具函数，支持base64格式）
+            from src.utils.image_utils import extract_and_upload_image
+
+            object_key = await extract_and_upload_image(
+                result=result,
+                user_id=user_id,
+                metadata={"shot_id": str(shot_id)}
+            )
+
+            logger.info(f"图片已上传到存储: {object_key}")
+
+            # 7. 更新分镜
+            shot.keyframe_url = object_key
+            shot.keyframe_status = "completed"
+            shot.keyframe_error_message = None
+
+            # 8. 创建生成历史记录
+            from src.services.generation_history_service import GenerationHistoryService
+            from src.models.movie import GenerationType, MediaType
+
+            history_service = GenerationHistoryService(self.db_session)
+            await history_service.create_history(
+                resource_type=GenerationType.SHOT_KEYFRAME,
+                resource_id=str(shot.id),
+                result_url=object_key,
+                prompt=final_prompt,
+                media_type=MediaType.IMAGE,
+                model=model,
+                api_key_id=str(api_key.id) if api_key else None
+            )
+
+            await self.db_session.commit()
+
+            logger.info(f"关键帧生成完成: shot_id={shot_id}")
+            return object_key
+
+        except Exception as e:
+            logger.error(f"关键帧生成失败: shot_id={shot_id}, error={e}")
+            shot.keyframe_status = "failed"
+            shot.keyframe_error_message = str(e)[:500]
+            await self.db_session.commit()
+            raise
+
+    @staticmethod
+    async def get_keyframe_stats(db_session, script_id: str) -> dict:
+        """获取关键帧各状态的统计数据"""
+        from sqlalchemy import func
+
+        stmt = (
+            select(MovieShot.keyframe_status, func.count(MovieShot.id))
+            .join(MovieScene, MovieShot.scene_id == MovieScene.id)
+            .where(MovieScene.script_id == script_id)
+            .group_by(MovieShot.keyframe_status)
+        )
+        result = await db_session.execute(stmt)
+        rows = result.all()
+
+        stats = {"total": 0, "pending": 0, "generating": 0, "completed": 0, "failed": 0}
+        for status, count in rows:
+            key = status if status in stats else "pending"
+            stats[key] = count
+            stats["total"] += count
+
+        return stats
 
 __all__ = ["VisualIdentityService"]
 

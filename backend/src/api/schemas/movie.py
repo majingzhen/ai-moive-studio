@@ -46,6 +46,8 @@ class MovieShotResponse(MovieShotBase):
     created_at: datetime
     updated_at: datetime
     generated_prompt: Optional[str] = None  # 专业提示词（用于前端显示和调整）
+    keyframe_status: Optional[str] = "pending"  # 关键帧生成状态
+    keyframe_error_message: Optional[str] = None  # 关键帧生成失败错误信息
     
     @field_validator("id", mode="before")
     @classmethod
@@ -171,6 +173,7 @@ class KeyframeGenerateRequest(BaseModel):
     api_key_id: str
     model: Optional[str] = None
     prompt: Optional[str] = None  # 自定义提示词
+    mode: Optional[str] = "all"  # 批量模式: all/continue/retry_failed
 
 class BatchGenerateAvatarsRequest(BaseModel):
     api_key_id: str
@@ -200,6 +203,7 @@ class TransitionGenerateRequest(BaseModel):
     model: Optional[str] = None
     video_model: Optional[str] = "veo_3_1-fast"
     prompt: Optional[str] = None  # 自定义视频提示词
+    mode: Optional[str] = "all"  # 批量模式: all/continue/retry_failed
 
 class TransitionResponse(BaseModel):
     """过渡视频响应"""
@@ -233,3 +237,11 @@ class BatchGenerateSceneImagesRequest(BaseModel):
     """批量生成场景图请求"""
     api_key_id: str
     model: Optional[str] = None
+
+class BatchStatsResponse(BaseModel):
+    """批量操作统计响应"""
+    total: int = 0
+    pending: int = 0
+    generating: int = 0  # 关键帧用 generating, 过渡用 processing
+    completed: int = 0
+    failed: int = 0
