@@ -1,7 +1,7 @@
 import uuid
 from enum import Enum
 
-from sqlalchemy import CHAR, Column, Float, ForeignKey, Integer, JSON, String, Text
+from sqlalchemy import Boolean, CHAR, Column, Float, ForeignKey, Integer, JSON, String, Text
 from sqlalchemy.dialects.postgresql import UUID as PostgreSQLUUID
 from sqlalchemy.types import TypeDecorator
 from sqlalchemy.orm import relationship
@@ -147,6 +147,8 @@ class CanvasItemGeneration(BaseModel):
     status = Column(String(20), nullable=False, default=CanvasRunStatus.IDLE.value)
     result_payload_json = Column(JSON, nullable=False, default=dict)
     error_message = Column(Text, nullable=True)
+    is_starred = Column(Boolean, nullable=False, default=False, comment="是否收藏")
+    note = Column(Text, nullable=True, comment="版本备注")
 
     item = relationship("CanvasItem", back_populates="generations")
     document = relationship("CanvasDocument", back_populates="generations")

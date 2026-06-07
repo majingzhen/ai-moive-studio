@@ -140,6 +140,14 @@ export const canvasService = {
 
   applyGeneration(itemId, generationId) {
     return post(`/canvas-items/${itemId}/generations/${generationId}/apply`)
+  },
+
+  updateGeneration(itemId, generationId, payload = {}) {
+    return patch(`/canvas-items/${itemId}/generations/${generationId}`, payload)
+  },
+
+  deleteGeneration(itemId, generationId) {
+    return del(`/canvas-items/${itemId}/generations/${generationId}`)
   }
 }
 

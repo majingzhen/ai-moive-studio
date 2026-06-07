@@ -55,10 +55,14 @@ export function useCanvasGeneration(updateItem, getItemById = () => null) {
     }
   }
 
-  const loadHistory = async (itemId) => {
+  const loadHistory = async (itemId, filter = null) => {
     state.historyLoadingByItem[itemId] = true
     try {
-      const response = await canvasService.listGenerations(itemId, { page: 1, size: 20 })
+      const params = { page: 1, size: 20 }
+      if (filter && filter !== 'all') {
+        params.filter = filter
+      }
+      const response = await canvasService.listGenerations(itemId, params)
       state.histories[itemId] = response.generations || []
       return state.histories[itemId]
     } catch {
@@ -366,6 +370,39 @@ export function useCanvasGeneration(updateItem, getItemById = () => null) {
     return response
   }
 
+  const toggleStar = async (itemId, generationId, currentStarred) => {
+    const histories = state.histories[itemId] || []
+    const entry = histories.find((g) => g.id === generationId)
+    if (entry) {
+      entry.is_starred = !currentStarred
+    }
+    try {
+      await canvasService.updateGeneration(itemId, generationId, {
+        is_starred: !currentStarred,
+      })
+    } catch {
+      if (entry) {
+        entry.is_starred = currentStarred
+      }
+      throw new Error('收藏操作失败')
+    }
+  }
+
+  const updateNote = async (itemId, generationId, note) => {
+    const response = await canvasService.updateGeneration(itemId, generationId, { note })
+    const histories = state.histories[itemId] || []
+    const entry = histories.find((g) => g.id === generationId)
+    if (entry) {
+      entry.note = response.note ?? note
+    }
+  }
+
+  const deleteGeneration = async (itemId, generationId) => {
+    await canvasService.deleteGeneration(itemId, generationId)
+    const histories = state.histories[itemId] || []
+    state.histories[itemId] = histories.filter((g) => g.id !== generationId)
+  }
+
   onBeforeUnmount(() => {
     Object.keys(state.streamControllersByItem).forEach(clearStream)
   })
@@ -377,6 +414,9 @@ export function useCanvasGeneration(updateItem, getItemById = () => null) {
     loadHistory,
     generate,
     applyGeneration,
-    clearStream
+    clearStream,
+    toggleStar,
+    updateNote,
+    deleteGeneration,
   }
 }

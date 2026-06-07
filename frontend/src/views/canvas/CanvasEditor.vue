@@ -136,9 +136,16 @@
         :loading="historyDrawerLoading"
         :selecting-id="historySelectingId"
         :media-type="historyDrawerMediaType"
+        :active-filter="historyActiveFilter"
+        :starring-id="historyStarringId"
+        :deleting-id="historyDeletingId"
         @update:visible="historyDrawerVisible = $event"
         @refresh="refreshHistory"
         @select="handleHistorySelect"
+        @toggle-star="handleHistoryToggleStar"
+        @update-note="handleHistoryUpdateNote"
+        @delete="handleHistoryDelete"
+        @filter-change="handleHistoryFilterChange"
       />
     </div>
   </section>
@@ -201,6 +208,9 @@ import CanvasTextStudio from '@/components/canvas/CanvasTextStudio.vue'
   const historyTargetItemId = ref('')
   const historyTargetMediaType = ref('image')
   const historySelectingId = ref('')
+  const historyActiveFilter = ref('all')
+  const historyStarringId = ref('')
+  const historyDeletingId = ref('')
 
   const {
     loading,
@@ -234,7 +244,10 @@ import CanvasTextStudio from '@/components/canvas/CanvasTextStudio.vue'
     historyLoadingByItem,
     loadHistory,
     generate,
-    applyGeneration
+    applyGeneration,
+    toggleStar,
+    updateNote,
+    deleteGeneration
   } = useCanvasGeneration(
     updateItem,
     (itemId) => items.value.find((entry) => entry.id === itemId) || null
@@ -1125,6 +1138,7 @@ import CanvasTextStudio from '@/components/canvas/CanvasTextStudio.vue'
       historyDrawerVisible.value = false
       historyTargetItemId.value = ''
       historySelectingId.value = ''
+      historyActiveFilter.value = 'all'
     }
   }
 
@@ -1400,12 +1414,64 @@ import CanvasTextStudio from '@/components/canvas/CanvasTextStudio.vue'
     historyTargetItemId.value = item.id
     historyTargetMediaType.value = item.item_type
     historyDrawerVisible.value = true
-    await loadHistory(item.id)
+    await loadHistory(item.id, historyActiveFilter.value)
   }
 
   const refreshHistory = async () => {
     if (!historyTargetItemId.value) return
-    await loadHistory(historyTargetItemId.value)
+    await loadHistory(historyTargetItemId.value, historyActiveFilter.value)
+  }
+
+  const handleHistoryFilterChange = async (filterValue) => {
+    historyActiveFilter.value = filterValue
+    if (historyTargetItemId.value) {
+      await loadHistory(historyTargetItemId.value, filterValue)
+    }
+  }
+
+  const handleHistoryToggleStar = async (historyEntry) => {
+    const generationId = String(historyEntry?.id || '').trim()
+    if (!historyTargetItemId.value || !generationId) return
+    historyStarringId.value = generationId
+    try {
+      await toggleStar(historyTargetItemId.value, generationId, historyEntry.isStarred)
+    } catch (error) {
+      ElMessage.error(error?.message || '收藏操作失败')
+    } finally {
+      historyStarringId.value = ''
+    }
+  }
+
+  const handleHistoryUpdateNote = async (historyEntry, noteValue) => {
+    const generationId = String(historyEntry?.id || '').trim()
+    if (!historyTargetItemId.value || !generationId) return
+    try {
+      await updateNote(historyTargetItemId.value, generationId, noteValue)
+    } catch (error) {
+      ElMessage.error(error?.message || '备注更新失败')
+    }
+  }
+
+  const handleHistoryDelete = async (historyEntry) => {
+    const generationId = String(historyEntry?.id || '').trim()
+    if (!historyTargetItemId.value || !generationId) return
+
+    if (historyEntry.isActive) {
+      ElMessage.warning('不能删除当前正在使用的版本')
+      return
+    }
+
+    historyDeletingId.value = generationId
+    try {
+      await deleteGeneration(historyTargetItemId.value, generationId)
+      ElMessage.success('版本已删除')
+    } catch (error) {
+      ElMessage.error(
+        error?.response?.data?.detail || error?.message || '删除失败'
+      )
+    } finally {
+      historyDeletingId.value = ''
+    }
   }
 
   const handleHistorySelect = async (history) => {
@@ -1459,6 +1525,7 @@ import CanvasTextStudio from '@/components/canvas/CanvasTextStudio.vue'
       historyDrawerVisible.value = false
       historyTargetItemId.value = ''
       historySelectingId.value = ''
+      historyActiveFilter.value = 'all'
     }
   })
 
@@ -1472,6 +1539,7 @@ import CanvasTextStudio from '@/components/canvas/CanvasTextStudio.vue'
         historyDrawerVisible.value = false
         historyTargetItemId.value = ''
         historySelectingId.value = ''
+        historyActiveFilter.value = 'all'
         await loadDocument(canvasId)
       }
     },

@@ -1,5 +1,5 @@
 import inspect
-from typing import Union
+from typing import Optional, Union
 
 from fastapi import APIRouter, Depends, File, Query, Response, UploadFile, status
 from fastapi.responses import StreamingResponse
@@ -19,6 +19,7 @@ from src.api.schemas.canvas import (
     CanvasGenerateResultResponse,
     CanvasGenerationListResponse,
     CanvasGenerationResponse,
+    CanvasGenerationUpdateRequest,
     CanvasGraphResponse,
     CanvasGraphUpdate,
     CanvasItemCreate,
@@ -603,9 +604,10 @@ async def list_canvas_item_generations(
     db: AsyncSession = Depends(get_db),
     page: int = Query(1, ge=1),
     size: int = Query(20, ge=1, le=100),
+    filter: Optional[str] = Query(None, regex="^(starred|noted|all)$"),
 ):
     service = CanvasService(db)
-    generations, total = await service.list_generations(item_id, str(current_user.id), page, size)
+    generations, total = await service.list_generations(item_id, str(current_user.id), page, size, filter=filter)
     return CanvasGenerationListResponse(
         generations=[await build_generation_response(generation) for generation in generations],
         total=total,
@@ -613,6 +615,37 @@ async def list_canvas_item_generations(
         size=size,
         total_pages=(total + size - 1) // size if total else 0,
     )
+
+
+@router.patch("/canvas-items/{item_id}/generations/{generation_id}", response_model=CanvasGenerationResponse)
+async def update_canvas_generation_meta(
+    item_id: str,
+    generation_id: str,
+    payload: CanvasGenerationUpdateRequest,
+    current_user: User = Depends(get_current_user_required),
+    db: AsyncSession = Depends(get_db),
+):
+    service = CanvasService(db)
+    generation = await service.update_generation_meta(
+        item_id, generation_id, str(current_user.id),
+        is_starred=payload.is_starred,
+        note=payload.note,
+    )
+    await db.commit()
+    return await build_generation_response(generation)
+
+
+@router.delete("/canvas-items/{item_id}/generations/{generation_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_canvas_generation(
+    item_id: str,
+    generation_id: str,
+    current_user: User = Depends(get_current_user_required),
+    db: AsyncSession = Depends(get_db),
+):
+    service = CanvasService(db)
+    await service.delete_generation(item_id, generation_id, str(current_user.id))
+    await db.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/canvas-items/{item_id}/generations/{generation_id}/apply", response_model=CanvasApplyGenerationResponse)

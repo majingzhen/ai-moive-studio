@@ -408,13 +408,18 @@ class CanvasService(BaseService):
             raise NotFoundError("节点生成记录不存在", resource_id=generation_id, resource_type="canvas_generation")
         return item, generation
 
-    async def list_generations(self, item_id: str, user_id: str, page: int = 1, size: int = 20) -> Tuple[List[CanvasItemGeneration], int]:
+    async def list_generations(self, item_id: str, user_id: str, page: int = 1, size: int = 20, filter: Optional[str] = None) -> Tuple[List[CanvasItemGeneration], int]:
         item = await self.get_item(item_id, user_id)
-        count_stmt = select(func.count(CanvasItemGeneration.id)).where(CanvasItemGeneration.item_id == item.id)
+        base_where = [CanvasItemGeneration.item_id == item.id]
+        if filter == "starred":
+            base_where.append(CanvasItemGeneration.is_starred == True)
+        elif filter == "noted":
+            base_where.append(CanvasItemGeneration.note.isnot(None))
+        count_stmt = select(func.count(CanvasItemGeneration.id)).where(*base_where)
         total = (await self.execute(count_stmt)).scalar() or 0
         stmt = (
             select(CanvasItemGeneration)
-            .where(CanvasItemGeneration.item_id == item.id)
+            .where(*base_where)
             .order_by(desc(CanvasItemGeneration.created_at))
             .offset((page - 1) * size)
             .limit(size)
@@ -438,6 +443,63 @@ class CanvasService(BaseService):
         await self.flush()
         await self.refresh(item)
         return item, generation
+
+    async def update_generation_meta(
+        self,
+        item_id: str,
+        generation_id: str,
+        user_id: str,
+        is_starred: Optional[bool] = None,
+        note: Optional[str] = None,
+    ) -> CanvasItemGeneration:
+        item = await self.get_item(item_id, user_id)
+        stmt = select(CanvasItemGeneration).where(
+            CanvasItemGeneration.id == ensure_canvas_uuid(generation_id),
+            CanvasItemGeneration.item_id == item.id,
+        )
+        generation = (await self.execute(stmt)).scalar_one_or_none()
+        if not generation:
+            raise NotFoundError("节点生成记录不存在", resource_id=generation_id, resource_type="canvas_generation")
+        if is_starred is not None:
+            generation.is_starred = is_starred
+        if note is not None:
+            generation.note = note.strip() if note.strip() else None
+        await self.flush()
+        await self.refresh(generation)
+        return generation
+
+    async def delete_generation(self, item_id: str, generation_id: str, user_id: str) -> None:
+        item = await self.get_item(item_id, user_id)
+        stmt = select(CanvasItemGeneration).where(
+            CanvasItemGeneration.id == ensure_canvas_uuid(generation_id),
+            CanvasItemGeneration.item_id == item.id,
+        )
+        generation = (await self.execute(stmt)).scalar_one_or_none()
+        if not generation:
+            raise NotFoundError("节点生成记录不存在", resource_id=generation_id, resource_type="canvas_generation")
+
+        # Prevent deleting the currently active version
+        result_payload = generation.result_payload_json or {}
+        content = item.content_json or {}
+        is_active = False
+        if item.item_type == CanvasItemType.IMAGE.value:
+            gen_key = str(result_payload.get("result_image_object_key") or "").strip()
+            cur_key = str(content.get("result_image_object_key") or "").strip()
+            is_active = bool(gen_key and cur_key and gen_key == cur_key)
+        elif item.item_type == CanvasItemType.VIDEO.value:
+            gen_key = str(result_payload.get("result_video_object_key") or "").strip()
+            cur_key = str(content.get("result_video_object_key") or "").strip()
+            is_active = bool(gen_key and cur_key and gen_key == cur_key)
+        elif item.item_type == CanvasItemType.TEXT.value:
+            gen_text = str(result_payload.get("text") or "").strip()
+            cur_text = str(content.get("text") or "").strip()
+            is_active = bool(gen_text and cur_text and gen_text == cur_text)
+
+        if is_active:
+            raise BusinessLogicError("不能删除当前正在使用的版本")
+
+        await self.db_session.delete(generation)
+        await self.flush()
 
     async def create_pending_generation(
         self,

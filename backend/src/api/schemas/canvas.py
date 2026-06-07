@@ -137,6 +137,8 @@ class CanvasGenerationResponse(UUIDMixin):
     request_payload: Dict[str, Any] = Field(default_factory=dict)
     result_payload: Dict[str, Any] = Field(default_factory=dict)
     error_message: Optional[str] = None
+    is_starred: bool = False
+    note: Optional[str] = None
     created_at: str
     updated_at: str
 
@@ -150,6 +152,11 @@ class CanvasGenerationResponse(UUIDMixin):
 
 class CanvasGenerationListResponse(PaginatedResponse):
     generations: List[CanvasGenerationResponse]
+
+
+class CanvasGenerationUpdateRequest(BaseModel):
+    is_starred: Optional[bool] = None
+    note: Optional[str] = Field(None, max_length=500)
 
 
 class CanvasGenerateRequest(BaseModel):
