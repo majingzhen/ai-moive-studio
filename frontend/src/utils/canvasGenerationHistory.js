@@ -80,5 +80,7 @@ export const buildCanvasHistoryEntries = ({
       model: String(entry?.request_payload?.model || '').trim(),
       createdAtText: formatHistoryTime(entry?.created_at),
       statusText: entry?.status === 'completed' ? '已完成' : '处理中',
-      isActive: item ? isHistoryGenerationActive(item, entry, mediaType) : false
+      isActive: item ? isHistoryGenerationActive(item, entry, mediaType) : false,
+      starred: Boolean(entry?.starred),
+      note: String(entry?.note || '').trim()
     }))

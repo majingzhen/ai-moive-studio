@@ -135,10 +135,14 @@
         :items="historyDrawerItems"
         :loading="historyDrawerLoading"
         :selecting-id="historySelectingId"
+        :deleting-id="historyDeletingId"
         :media-type="historyDrawerMediaType"
         @update:visible="historyDrawerVisible = $event"
         @refresh="refreshHistory"
         @select="handleHistorySelect"
+        @toggle-star="handleHistoryToggleStar"
+        @update-note="handleHistoryUpdateNote"
+        @delete="handleHistoryDelete"
       />
     </div>
   </section>
@@ -201,6 +205,7 @@ import CanvasTextStudio from '@/components/canvas/CanvasTextStudio.vue'
   const historyTargetItemId = ref('')
   const historyTargetMediaType = ref('image')
   const historySelectingId = ref('')
+  const historyDeletingId = ref('')
 
   const {
     loading,
@@ -234,7 +239,10 @@ import CanvasTextStudio from '@/components/canvas/CanvasTextStudio.vue'
     historyLoadingByItem,
     loadHistory,
     generate,
-    applyGeneration
+    applyGeneration,
+    toggleStar,
+    updateNote,
+    removeGeneration
   } = useCanvasGeneration(
     updateItem,
     (itemId) => items.value.find((entry) => entry.id === itemId) || null
@@ -1125,6 +1133,7 @@ import CanvasTextStudio from '@/components/canvas/CanvasTextStudio.vue'
       historyDrawerVisible.value = false
       historyTargetItemId.value = ''
       historySelectingId.value = ''
+      historyDeletingId.value = ''
     }
   }
 
@@ -1432,6 +1441,45 @@ import CanvasTextStudio from '@/components/canvas/CanvasTextStudio.vue'
     }
   }
 
+  const handleHistoryToggleStar = async (history) => {
+    try {
+      await toggleStar(historyTargetItemId.value, history.id, history.starred)
+    } catch (error) {
+      ElMessage.error(error?.response?.data?.detail || error?.message || '操作失败')
+    }
+  }
+
+  const handleHistoryUpdateNote = async (history) => {
+    try {
+      await updateNote(historyTargetItemId.value, history.id, history.newNote)
+      ElMessage.success('备注已保存')
+    } catch (error) {
+      ElMessage.error(error?.response?.data?.detail || error?.message || '保存备注失败')
+    }
+  }
+
+  const handleHistoryDelete = async (history) => {
+    try {
+      await ElMessageBox.confirm(
+        '确定要删除这条生成记录吗？此操作不可撤销。',
+        '删除确认',
+        { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+      )
+    } catch {
+      return
+    }
+
+    historyDeletingId.value = history.id
+    try {
+      await removeGeneration(historyTargetItemId.value, history.id)
+      ElMessage.success('已删除')
+    } catch (error) {
+      ElMessage.error(error?.response?.data?.detail || error?.message || '删除失败')
+    } finally {
+      historyDeletingId.value = ''
+    }
+  }
+
   const removeSelectedItem = async () => {
     if (!selectedItemIds.value.length) return
     await requestDeleteItems(selectedItemIds.value)
@@ -1459,6 +1507,7 @@ import CanvasTextStudio from '@/components/canvas/CanvasTextStudio.vue'
       historyDrawerVisible.value = false
       historyTargetItemId.value = ''
       historySelectingId.value = ''
+      historyDeletingId.value = ''
     }
   })
 
@@ -1472,6 +1521,7 @@ import CanvasTextStudio from '@/components/canvas/CanvasTextStudio.vue'
         historyDrawerVisible.value = false
         historyTargetItemId.value = ''
         historySelectingId.value = ''
+        historyDeletingId.value = ''
         await loadDocument(canvasId)
       }
     },

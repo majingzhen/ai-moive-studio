@@ -366,6 +366,40 @@ export function useCanvasGeneration(updateItem, getItemById = () => null) {
     return response
   }
 
+  const toggleStar = async (itemId, generationId, currentStarred) => {
+    const response = await canvasService.updateGeneration(itemId, generationId, {
+      starred: !currentStarred
+    })
+    const list = state.histories[itemId]
+    if (list) {
+      const index = list.findIndex((entry) => entry.id === generationId)
+      if (index >= 0) {
+        list[index] = { ...list[index], ...response }
+      }
+    }
+    return response
+  }
+
+  const updateNote = async (itemId, generationId, note) => {
+    const response = await canvasService.updateGeneration(itemId, generationId, { note })
+    const list = state.histories[itemId]
+    if (list) {
+      const index = list.findIndex((entry) => entry.id === generationId)
+      if (index >= 0) {
+        list[index] = { ...list[index], ...response }
+      }
+    }
+    return response
+  }
+
+  const removeGeneration = async (itemId, generationId) => {
+    await canvasService.deleteGeneration(itemId, generationId)
+    const list = state.histories[itemId]
+    if (list) {
+      state.histories[itemId] = list.filter((entry) => entry.id !== generationId)
+    }
+  }
+
   onBeforeUnmount(() => {
     Object.keys(state.streamControllersByItem).forEach(clearStream)
   })
@@ -377,6 +411,9 @@ export function useCanvasGeneration(updateItem, getItemById = () => null) {
     loadHistory,
     generate,
     applyGeneration,
-    clearStream
+    clearStream,
+    toggleStar,
+    updateNote,
+    removeGeneration
   }
 }

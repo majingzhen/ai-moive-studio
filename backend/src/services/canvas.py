@@ -408,13 +408,16 @@ class CanvasService(BaseService):
             raise NotFoundError("节点生成记录不存在", resource_id=generation_id, resource_type="canvas_generation")
         return item, generation
 
-    async def list_generations(self, item_id: str, user_id: str, page: int = 1, size: int = 20) -> Tuple[List[CanvasItemGeneration], int]:
+    async def list_generations(self, item_id: str, user_id: str, page: int = 1, size: int = 20, *, starred: Optional[bool] = None) -> Tuple[List[CanvasItemGeneration], int]:
         item = await self.get_item(item_id, user_id)
-        count_stmt = select(func.count(CanvasItemGeneration.id)).where(CanvasItemGeneration.item_id == item.id)
+        base_filter = [CanvasItemGeneration.item_id == item.id]
+        if starred is not None:
+            base_filter.append(CanvasItemGeneration.starred == starred)
+        count_stmt = select(func.count(CanvasItemGeneration.id)).where(*base_filter)
         total = (await self.execute(count_stmt)).scalar() or 0
         stmt = (
             select(CanvasItemGeneration)
-            .where(CanvasItemGeneration.item_id == item.id)
+            .where(*base_filter)
             .order_by(desc(CanvasItemGeneration.created_at))
             .offset((page - 1) * size)
             .limit(size)
@@ -438,6 +441,57 @@ class CanvasService(BaseService):
         await self.flush()
         await self.refresh(item)
         return item, generation
+
+    def _is_generation_active(self, item: CanvasItem, generation: CanvasItemGeneration) -> bool:
+        result_payload = generation.result_payload_json or {}
+        content = item.content_json or {}
+
+        image_gen_key = str(result_payload.get("result_image_object_key") or "").strip()
+        image_item_key = str(content.get("result_image_object_key") or "").strip()
+        if image_gen_key and image_item_key and image_gen_key == image_item_key:
+            return True
+
+        video_gen_key = str(result_payload.get("result_video_object_key") or "").strip()
+        video_item_key = str(content.get("result_video_object_key") or "").strip()
+        if video_gen_key and video_item_key and video_gen_key == video_item_key:
+            return True
+
+        text_gen = str(result_payload.get("text") or "").strip()
+        text_item = str(content.get("text") or "").strip()
+        if text_gen and text_item and text_gen == text_item:
+            return True
+
+        return False
+
+    async def update_generation_meta(
+        self,
+        item_id: str,
+        generation_id: str,
+        user_id: str,
+        *,
+        starred: Optional[bool] = None,
+        note: Optional[str] = None,
+    ) -> CanvasItemGeneration:
+        _item, generation = await self.get_item_generation(item_id, generation_id, user_id)
+        if starred is not None:
+            generation.starred = starred
+        if note is not None:
+            generation.note = note
+        await self.flush()
+        await self.refresh(generation)
+        return generation
+
+    async def delete_generation(
+        self,
+        item_id: str,
+        generation_id: str,
+        user_id: str,
+    ) -> None:
+        item, generation = await self.get_item_generation(item_id, generation_id, user_id)
+        if self._is_generation_active(item, generation):
+            raise BusinessLogicError("不能删除当前正在使用的版本")
+        await self.db_session.delete(generation)
+        await self.flush()
 
     async def create_pending_generation(
         self,
