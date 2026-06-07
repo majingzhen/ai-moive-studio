@@ -534,30 +534,31 @@ class TransitionService(BaseService):
         logger.info(f"过渡视频生成任务已提交: {transition_id}, task_id: {result.get('task_id')}")
         return result.get("task_id")
 
-    async def batch_generate_transition_videos(
+    async def _batch_generate_transition_videos_internal(
         self,
         script_id: str,
         api_key_id: str,
-        video_model: str
+        video_model: str,
+        status_filter: list
     ) -> dict:
         """
-        批量生成过渡视频
-        使用独立的数据库会话避免并发冲突
-        
+        内部批量生成过渡视频方法，支持自定义状态过滤
+
         Args:
             script_id: 剧本ID
             api_key_id: API Key ID
             video_model: 视频模型名称
-            
+            status_filter: 状态过滤列表，如 ["pending"] 或 ["pending", "failed"]
+
         Returns:
             dict: 生成统计信息
         """
         from src.models.chapter import Chapter
         from sqlalchemy.orm import joinedload
         from src.core.database import get_async_db
-        
-        logger.info(f"开始批量生成过渡视频: script_id={script_id}")
-        
+
+        logger.info(f"开始批量生成过渡视频: script_id={script_id}, status_filter={status_filter}")
+
         # 1. 加载script和user信息（在主会话中）
         script = await self.db_session.get(MovieScript, script_id, options=[
             selectinload(MovieScript.scenes).selectinload(MovieScene.shots),
@@ -565,29 +566,36 @@ class TransitionService(BaseService):
         ])
         if not script:
             raise ValueError("剧本不存在")
-        
+
         user_id = script.chapter.project.owner_id
-        
+
         # 2. 加载API Key（在主会话中）
         api_key_service = APIKeyService(self.db_session)
         api_key = await api_key_service.get_api_key_by_id(api_key_id, str(user_id))
-        
-        # 3. 查询所有pending状态且有提示词的过渡（在主会话中）
+
+        # 3. 查询符合条件的过渡（在主会话中）
         stmt = select(MovieShotTransition).where(
             MovieShotTransition.script_id == script_id,
-            MovieShotTransition.status == "pending",
+            MovieShotTransition.status.in_(status_filter),
             MovieShotTransition.video_prompt.isnot(None)
         )
         result = await self.db_session.execute(stmt)
         transitions = result.scalars().all()
-        
+
         if not transitions:
             logger.info("没有待生成的过渡视频")
             return {"total": 0, "success": 0, "failed": 0, "message": "没有待生成的过渡"}
-        
+
         logger.info(f"找到 {len(transitions)} 个待生成的过渡视频")
-        
-        # 4. 提取过渡数据（避免在协程中访问ORM对象）
+
+        # 4. 清除失败状态，准备重新生成
+        for t in transitions:
+            if t.status == "failed":
+                t.status = "pending"
+                t.error_message = None
+        await self.db_session.commit()
+
+        # 5. 提取过渡数据（避免在协程中访问ORM对象）
         transition_data_list = []
         for t in transitions:
             transition_data_list.append({
@@ -597,18 +605,18 @@ class TransitionService(BaseService):
                 'video_prompt': t.video_prompt,
                 'script_id': t.script_id
             })
-        
-        # 5. 创建VectorEngine provider（可以共享）
+
+        # 6. 创建VectorEngine provider（可以共享）
         from src.services.provider.vector_engine_provider import VectorEngineProvider
         provider = VectorEngineProvider(
             api_key=api_key.get_api_key(),
             base_url=api_key.base_url
         )
-        
-        # 6. 定义worker函数（使用独立会话）
+
+        # 7. 定义worker函数（使用独立会话）
         max_concurrent = 5
         semaphore = asyncio.Semaphore(max_concurrent)
-        
+
         async def _generate_worker_with_session(transition_data: dict):
             """为单个过渡生成视频，使用独立的数据库会话"""
             async with semaphore:
@@ -616,43 +624,76 @@ class TransitionService(BaseService):
                     try:
                         # 在worker会话中重新加载过渡对象
                         transition = await worker_session.get(
-                            MovieShotTransition, 
+                            MovieShotTransition,
                             transition_data['id']
                         )
                         if not transition:
                             logger.error(f"过渡不存在: {transition_data['id']}")
                             return {"success": False, "error": "过渡不存在"}
-                        
+
                         # 生成视频（使用worker会话的service实例）
                         worker_service = TransitionService(worker_session)
                         result = await worker_service._generate_single_transition_video(
                             transition, api_key_id, str(user_id), video_model, provider
                         )
-                        
+
                         # 提交worker会话
                         await worker_session.commit()
-                        
+
                         return result
-                        
+
                     except Exception as e:
                         await worker_session.rollback()
                         logger.error(f"Worker生成过渡视频失败 [{transition_data['id']}]: {e}", exc_info=True)
                         return {"success": False, "error": str(e)}
-        
-        # 7. 执行并发任务
+
+        # 8. 执行并发任务
         tasks = [_generate_worker_with_session(td) for td in transition_data_list]
         results = await asyncio.gather(*tasks)
-        
-        # 8. 统计结果（不需要在这里commit，每个worker已经独立commit了）
+
+        # 9. 统计结果
         success_count = sum(1 for r in results if r["success"])
         failed_count = len(results) - success_count
-        
+
         logger.info(f"批量生成完成: 总计 {len(results)}, 成功 {success_count}, 失败 {failed_count}")
         return {
             "total": len(results),
             "success": success_count,
             "failed": failed_count
         }
+
+    async def batch_generate_transition_videos(
+        self,
+        script_id: str,
+        api_key_id: str,
+        video_model: str
+    ) -> dict:
+        """批量生成过渡视频（仅 pending 状态）"""
+        return await self._batch_generate_transition_videos_internal(
+            script_id, api_key_id, video_model, ["pending"]
+        )
+
+    async def batch_generate_transition_videos_continue(
+        self,
+        script_id: str,
+        api_key_id: str,
+        video_model: str
+    ) -> dict:
+        """继续生成未完成的过渡视频（pending + failed）"""
+        return await self._batch_generate_transition_videos_internal(
+            script_id, api_key_id, video_model, ["pending", "failed"]
+        )
+
+    async def batch_generate_transition_videos_retry_failed(
+        self,
+        script_id: str,
+        api_key_id: str,
+        video_model: str
+    ) -> dict:
+        """重试失败的过渡视频（仅 failed）"""
+        return await self._batch_generate_transition_videos_internal(
+            script_id, api_key_id, video_model, ["failed"]
+        )
 
 
     async def sync_transition_video_status(self, api_key_id: str = None) -> dict:

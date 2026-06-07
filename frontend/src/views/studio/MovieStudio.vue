@@ -93,6 +93,8 @@
             :generating-ids="shotWorkflow.generatingKeyframes.value"
             :batch-generating="shotWorkflow.batchGenerating.value"
             @batch-generate="handleBatchGenerateKeyframes"
+            @continue-generate="handleContinueKeyframes"
+            @retry-failed="handleRetryFailedKeyframes"
             @generate-keyframe="handleGenerateSingleKeyframe"
             @refresh="handleRefreshKeyframes"
           />
@@ -364,6 +366,22 @@ const handleBatchGenerateKeyframes = async (apiKeyId, model) => {
     return
   }
   await shotWorkflow.generateKeyframes(sceneWorkflow.script.value.id, apiKeyId, model, sceneWorkflow.loadScript)
+}
+
+const handleContinueKeyframes = async (apiKeyId, model) => {
+  if (!sceneWorkflow.script.value?.id) {
+    ElMessage.warning('请先提取场景')
+    return
+  }
+  await shotWorkflow.continueKeyframes(sceneWorkflow.script.value.id, apiKeyId, model, sceneWorkflow.loadScript)
+}
+
+const handleRetryFailedKeyframes = async (apiKeyId, model) => {
+  if (!sceneWorkflow.script.value?.id) {
+    ElMessage.warning('请先提取场景')
+    return
+  }
+  await shotWorkflow.retryFailedKeyframes(sceneWorkflow.script.value.id, apiKeyId, model, sceneWorkflow.loadScript)
 }
 
 const handleGenerateSingleKeyframe = async (shotId, apiKeyId, model, prompt) => {

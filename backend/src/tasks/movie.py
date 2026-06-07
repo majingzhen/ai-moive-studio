@@ -141,11 +141,45 @@ async def movie_generate_keyframes(db_session: AsyncSession, self, script_id: st
     """批量生成关键帧的 Celery 任务"""
     from src.services.visual_identity_service import VisualIdentityService
     logger.info(f"Celery任务开始: movie_generate_keyframes (script_id={script_id})")
-    
+
     service = VisualIdentityService(db_session)
     stats = await service.batch_generate_keyframes(script_id, api_key_id, model)
-    
+
     logger.info(f"Celery任务完成: movie_generate_keyframes")
+    return stats
+
+@celery_app.task(
+    bind=True,
+    max_retries=0,
+    name="movie.generate_keyframes_continue"
+)
+@async_task_decorator
+async def movie_generate_keyframes_continue(db_session: AsyncSession, self, script_id: str, api_key_id: str, model: str = None):
+    """继续生成未完成关键帧的 Celery 任务"""
+    from src.services.visual_identity_service import VisualIdentityService
+    logger.info(f"Celery任务开始: movie_generate_keyframes_continue (script_id={script_id})")
+
+    service = VisualIdentityService(db_session)
+    stats = await service.batch_generate_keyframes_continue(script_id, api_key_id, model)
+
+    logger.info(f"Celery任务完成: movie_generate_keyframes_continue")
+    return stats
+
+@celery_app.task(
+    bind=True,
+    max_retries=0,
+    name="movie.generate_keyframes_retry_failed"
+)
+@async_task_decorator
+async def movie_generate_keyframes_retry_failed(db_session: AsyncSession, self, script_id: str, api_key_id: str, model: str = None):
+    """重试失败关键帧的 Celery 任务"""
+    from src.services.visual_identity_service import VisualIdentityService
+    logger.info(f"Celery任务开始: movie_generate_keyframes_retry_failed (script_id={script_id})")
+
+    service = VisualIdentityService(db_session)
+    stats = await service.batch_generate_keyframes_retry_failed(script_id, api_key_id, model)
+
+    logger.info(f"Celery任务完成: movie_generate_keyframes_retry_failed")
     return stats
 
 @celery_app.task(
@@ -157,13 +191,28 @@ async def movie_generate_keyframes(db_session: AsyncSession, self, script_id: st
 async def movie_generate_single_keyframe(db_session: AsyncSession, self, shot_id: str, api_key_id: str, model: str = None, prompt: str = None):
     """生成单个分镜关键帧的 Celery 任务"""
     from src.services.visual_identity_service import VisualIdentityService
+    from src.models.movie import MovieShot
     logger.info(f"Celery任务开始: movie_generate_single_keyframe (shot_id={shot_id})")
-    
-    service = VisualIdentityService(db_session)
-    url = await service.generate_single_keyframe(shot_id, api_key_id, model, prompt)
-    
-    logger.info(f"Celery任务完成: movie_generate_single_keyframe")
-    return {"success": True}
+
+    # 设置状态为 generating
+    shot = await db_session.get(MovieShot, shot_id)
+    if shot:
+        shot.keyframe_status = "generating"
+        await db_session.commit()
+
+    try:
+        service = VisualIdentityService(db_session)
+        url = await service.generate_single_keyframe(shot_id, api_key_id, model, prompt)
+        logger.info(f"Celery任务完成: movie_generate_single_keyframe")
+        return {"success": True}
+    except Exception as e:
+        # 设置失败状态
+        shot = await db_session.get(MovieShot, shot_id)
+        if shot:
+            shot.keyframe_status = "failed"
+            shot.keyframe_error_message = str(e)[:500]
+            await db_session.commit()
+        raise
 
 @celery_app.task(
     bind=True,
@@ -172,20 +221,66 @@ async def movie_generate_single_keyframe(db_session: AsyncSession, self, shot_id
 )
 @async_task_decorator
 async def movie_generate_transition_videos(
-    db_session: AsyncSession, 
-    self, 
-    script_id: str, 
-    api_key_id: str, 
+    db_session: AsyncSession,
+    self,
+    script_id: str,
+    api_key_id: str,
     video_model: str
 ):
     """批量生成过渡视频的 Celery 任务"""
     from src.services.transition_service import TransitionService
     logger.info(f"Celery任务开始: movie_generate_transition_videos (script_id={script_id})")
-    
+
     service = TransitionService(db_session)
     result = await service.batch_generate_transition_videos(script_id, api_key_id, video_model)
-    
+
     logger.info(f"Celery任务完成: movie_generate_transition_videos, 结果: {result}")
+    return result
+
+@celery_app.task(
+    bind=True,
+    max_retries=0,
+    name="movie.generate_transition_videos_continue"
+)
+@async_task_decorator
+async def movie_generate_transition_videos_continue(
+    db_session: AsyncSession,
+    self,
+    script_id: str,
+    api_key_id: str,
+    video_model: str
+):
+    """继续生成未完成过渡视频的 Celery 任务"""
+    from src.services.transition_service import TransitionService
+    logger.info(f"Celery任务开始: movie_generate_transition_videos_continue (script_id={script_id})")
+
+    service = TransitionService(db_session)
+    result = await service.batch_generate_transition_videos_continue(script_id, api_key_id, video_model)
+
+    logger.info(f"Celery任务完成: movie_generate_transition_videos_continue, 结果: {result}")
+    return result
+
+@celery_app.task(
+    bind=True,
+    max_retries=0,
+    name="movie.generate_transition_videos_retry_failed"
+)
+@async_task_decorator
+async def movie_generate_transition_videos_retry_failed(
+    db_session: AsyncSession,
+    self,
+    script_id: str,
+    api_key_id: str,
+    video_model: str
+):
+    """重试失败过渡视频的 Celery 任务"""
+    from src.services.transition_service import TransitionService
+    logger.info(f"Celery任务开始: movie_generate_transition_videos_retry_failed (script_id={script_id})")
+
+    service = TransitionService(db_session)
+    result = await service.batch_generate_transition_videos_retry_failed(script_id, api_key_id, video_model)
+
+    logger.info(f"Celery任务完成: movie_generate_transition_videos_retry_failed, 结果: {result}")
     return result
 
 @celery_app.task(

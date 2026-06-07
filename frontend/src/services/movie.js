@@ -134,6 +134,20 @@ export const movieService = {
         return post(`/movie/scripts/${scriptId}/generate-keyframes`, data)
     },
 
+    /**
+     * 继续生成未完成的关键帧（pending + failed）
+     */
+    continueKeyframes(scriptId, data) {
+        return post(`/movie/scripts/${scriptId}/generate-keyframes-continue`, data)
+    },
+
+    /**
+     * 重试失败的关键帧（仅 failed）
+     */
+    retryFailedKeyframes(scriptId, data) {
+        return post(`/movie/scripts/${scriptId}/generate-keyframes-retry-failed`, data)
+    },
+
     // ==================== 过渡视频管理 ====================
 
     /**
@@ -148,6 +162,20 @@ export const movieService = {
      */
     generateTransitionVideos(scriptId, data) {
         return post(`/movie/scripts/${scriptId}/generate-transition-videos`, data)
+    },
+
+    /**
+     * 继续生成未完成的过渡视频（pending + failed）
+     */
+    continueTransitionVideos(scriptId, data) {
+        return post(`/movie/scripts/${scriptId}/generate-transition-videos-continue`, data)
+    },
+
+    /**
+     * 重试失败的过渡视频（仅 failed）
+     */
+    retryFailedTransitionVideos(scriptId, data) {
+        return post(`/movie/scripts/${scriptId}/generate-transition-videos-retry-failed`, data)
     },
 
     /**

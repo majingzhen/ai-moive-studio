@@ -74,6 +74,66 @@ export function useTransitionWorkflow() {
         }
     }
 
+    const continueTransitionVideos = async (scriptId, apiKeyId, videoModel) => {
+        generating.value = true
+        try {
+            const response = await movieService.continueTransitionVideos(scriptId, {
+                api_key_id: apiKeyId,
+                video_model: videoModel
+            })
+
+            if (response.task_id) {
+                ElMessage.success('继续生成任务已提交')
+                const { startPolling } = useTaskPoller()
+                startPolling(response.task_id, async (result) => {
+                    if (result.failed > 0) {
+                        ElMessage.warning(`继续生成部分完成: 成功 ${result.success}, 失败 ${result.failed}`)
+                    } else {
+                        ElMessage.success(`继续生成完成: 共 ${result.success} 个过渡`)
+                    }
+                    await loadTransitions(scriptId)
+                    generating.value = false
+                }, (error) => {
+                    ElMessage.error(`继续生成失败: ${error.message}`)
+                    generating.value = false
+                })
+            }
+        } catch (error) {
+            ElMessage.error('继续生成失败')
+            generating.value = false
+        }
+    }
+
+    const retryFailedTransitionVideos = async (scriptId, apiKeyId, videoModel) => {
+        generating.value = true
+        try {
+            const response = await movieService.retryFailedTransitionVideos(scriptId, {
+                api_key_id: apiKeyId,
+                video_model: videoModel
+            })
+
+            if (response.task_id) {
+                ElMessage.success('重试失败项任务已提交')
+                const { startPolling } = useTaskPoller()
+                startPolling(response.task_id, async (result) => {
+                    if (result.failed > 0) {
+                        ElMessage.warning(`重试部分完成: 成功 ${result.success}, 失败 ${result.failed}`)
+                    } else {
+                        ElMessage.success(`重试完成: 共 ${result.success} 个过渡`)
+                    }
+                    await loadTransitions(scriptId)
+                    generating.value = false
+                }, (error) => {
+                    ElMessage.error(`重试失败: ${error.message}`)
+                    generating.value = false
+                })
+            }
+        } catch (error) {
+            ElMessage.error('重试失败')
+            generating.value = false
+        }
+    }
+
     const updateTransitionPrompt = async (transitionId, prompt) => {
         try {
             await movieService.updateTransitionPrompt(transitionId, prompt)
@@ -134,6 +194,8 @@ export function useTransitionWorkflow() {
         loadTransitions,
         createTransitions,
         generateTransitionVideos,
+        continueTransitionVideos,
+        retryFailedTransitionVideos,
         updateTransitionPrompt,
         generateSingleVideo,
         deleteTransition

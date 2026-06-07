@@ -3,13 +3,31 @@
     <div class="panel-header">
       <h3>关键帧生成</h3>
       <div class="actions">
-        <el-button 
+        <el-button
           type="primary"
           :loading="batchGenerating"
           :disabled="!canGenerate || batchGenerating || generatingIds.size > 0"
           @click="handleBatchGenerateClick"
         >
           批量生成关键帧
+        </el-button>
+        <el-button
+          type="warning"
+          :loading="batchGenerating"
+          :disabled="!canGenerate || batchGenerating || generatingIds.size > 0 || pendingCount === 0"
+          @click="handleContinueClick"
+        >
+          继续生成未完成项
+          <el-badge v-if="pendingCount > 0" :value="pendingCount" type="warning" style="margin-left: 4px;" />
+        </el-button>
+        <el-button
+          type="danger"
+          :loading="batchGenerating"
+          :disabled="!canGenerate || batchGenerating || generatingIds.size > 0 || failedCount === 0"
+          @click="handleRetryFailedClick"
+        >
+          重试失败项
+          <el-badge v-if="failedCount > 0" :value="failedCount" type="danger" style="margin-left: 4px;" />
         </el-button>
       </div>
     </div>
@@ -42,6 +60,13 @@
             >
               <div class="keyframe-header">
                 <span class="shot-number">镜头 {{ shot.order_index }}</span>
+                <el-tag
+                  :type="getShotStatusType(shot)"
+                  size="small"
+                  style="margin-left: 4px;"
+                >
+                  {{ getShotStatusLabel(shot) }}
+                </el-tag>
                 <div class="shot-actions">
                   <el-button
                     v-if="!shot.keyframe_url"
@@ -85,6 +110,17 @@
                   <el-icon><ZoomIn /></el-icon>
                 </div>
               </div>
+              <div v-else-if="shot.keyframe_status === 'generating'" class="keyframe-placeholder generating">
+                <el-icon :size="40" class="is-loading"><Loading /></el-icon>
+                <p>生成中...</p>
+              </div>
+              <div v-else-if="shot.keyframe_status === 'failed'" class="keyframe-placeholder error">
+                <el-icon :size="40" color="#f56c6c"><CircleClose /></el-icon>
+                <p class="error-text">生成失败</p>
+                <el-tooltip v-if="shot.keyframe_error_message" :content="shot.keyframe_error_message" placement="bottom">
+                  <p class="error-message">{{ shot.keyframe_error_message }}</p>
+                </el-tooltip>
+              </div>
               <div v-else class="keyframe-placeholder">
                 <el-icon :size="40"><Picture /></el-icon>
                 <p>待生成关键帧</p>
@@ -108,6 +144,74 @@
         </el-collapse-item>
       </el-collapse>
     </div>
+
+    <!-- 批量操作确认对话框 -->
+    <el-dialog
+      v-model="showConfirmDialog"
+      :title="confirmDialogData.title"
+      width="500px"
+    >
+      <div class="confirm-content">
+        <el-descriptions :column="1" border>
+          <el-descriptions-item label="本次处理">
+            <el-tag type="success">{{ confirmDialogData.processCount }} 条</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="confirmDialogData.pendingCount > 0" label="  未生成">
+            {{ confirmDialogData.pendingCount }} 条
+          </el-descriptions-item>
+          <el-descriptions-item v-if="confirmDialogData.failedCount > 0" label="  失败">
+            <el-tag type="danger" size="small">{{ confirmDialogData.failedCount }} 条</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="跳过已完成">
+            <el-tag type="info">{{ confirmDialogData.skipCount }} 条</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="总计">
+            {{ confirmDialogData.totalCount }} 条
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <el-form :model="confirmFormData" label-width="100px" style="margin-top: 16px;">
+          <el-form-item label="API Key">
+            <el-select v-model="confirmFormData.apiKeyId" placeholder="请选择API Key" style="width: 100%">
+              <el-option
+                v-for="key in apiKeys"
+                :key="key.id"
+                :label="`${key.name} (${key.provider})`"
+                :value="key.id"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="模型">
+            <el-select
+              v-model="confirmFormData.model"
+              placeholder="选择模型"
+              style="width: 100%"
+              :loading="loadingConfirmModels"
+              filterable
+              allow-create
+              default-first-option
+            >
+              <el-option
+                v-for="model in confirmModelOptions"
+                :key="model"
+                :label="model"
+                :value="model"
+              />
+            </el-select>
+          </el-form-item>
+        </el-form>
+      </div>
+      <template #footer>
+        <el-button @click="showConfirmDialog = false">取消</el-button>
+        <el-button
+          type="primary"
+          @click="handleConfirmDialogSubmit"
+          :disabled="!confirmFormData.apiKeyId || !confirmFormData.model"
+        >
+          确定
+        </el-button>
+      </template>
+    </el-dialog>
 
     <!-- 批量生成对话框 -->
     <el-dialog
@@ -236,9 +340,9 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
-import { Picture, ZoomIn, Clock } from '@element-plus/icons-vue'
+import { ref, computed, watch } from 'vue'
+import { ElMessage, ElMessageBox } from 'element-plus'
+import { Picture, ZoomIn, Clock, Loading, CircleClose } from '@element-plus/icons-vue'
 import GenerationHistoryPanel from '@/components/GenerationHistoryPanel.vue'
 import api from '@/services/api'
 
@@ -265,9 +369,147 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['batch-generate', 'generate-keyframe', 'refresh'])
+const emit = defineEmits(['batch-generate', 'continue-generate', 'retry-failed', 'generate-keyframe', 'refresh'])
 
 const activeScenes = ref([])
+
+// 统计各状态数量
+const allShots = computed(() => {
+  return props.sceneGroups.flatMap(g => g.shots)
+})
+
+const completedCount = computed(() => allShots.value.filter(s => s.keyframe_url).length)
+const failedCount = computed(() => allShots.value.filter(s => !s.keyframe_url && s.keyframe_status === 'failed').length)
+const pendingCount = computed(() => allShots.value.filter(s =>
+  !s.keyframe_url && (s.keyframe_status === 'pending' || s.keyframe_status === 'failed' || !s.keyframe_status)
+).length)
+const totalCount = computed(() => allShots.value.length)
+
+// 状态标签
+const getShotStatusLabel = (shot) => {
+  if (shot.keyframe_url) return '已完成'
+  switch (shot.keyframe_status) {
+    case 'generating': return '生成中'
+    case 'failed': return '失败'
+    case 'completed': return '已完成'
+    default: return '未生成'
+  }
+}
+
+const getShotStatusType = (shot) => {
+  if (shot.keyframe_url) return 'success'
+  switch (shot.keyframe_status) {
+    case 'generating': return 'warning'
+    case 'failed': return 'danger'
+    case 'completed': return 'success'
+    default: return 'info'
+  }
+}
+
+// 确认对话框
+const showConfirmDialog = ref(false)
+const confirmDialogData = ref({
+  title: '',
+  action: '', // 'continue' or 'retry'
+  processCount: 0,
+  pendingCount: 0,
+  failedCount: 0,
+  skipCount: 0,
+  totalCount: 0
+})
+const confirmFormData = ref({
+  apiKeyId: '',
+  model: ''
+})
+const confirmModelOptions = ref([])
+const loadingConfirmModels = ref(false)
+
+// 监听确认对话框API Key变化
+watch(() => confirmFormData.value.apiKeyId, async (newKeyId) => {
+  if (!newKeyId) {
+    confirmModelOptions.value = []
+    confirmFormData.value.model = ''
+    return
+  }
+
+  loadingConfirmModels.value = true
+  try {
+    const models = await api.get(`/api-keys/${newKeyId}/models?type=image`)
+    confirmModelOptions.value = models || []
+    if (confirmModelOptions.value.length > 0) {
+      confirmFormData.value.model = confirmModelOptions.value[0]
+    }
+  } catch (error) {
+    console.error('获取模型列表失败', error)
+    confirmModelOptions.value = []
+    confirmFormData.value.model = ''
+  } finally {
+    loadingConfirmModels.value = false
+  }
+})
+
+const handleContinueClick = () => {
+  const failed = failedCount.value
+  const pending = allShots.value.filter(s =>
+    !s.keyframe_url && (s.keyframe_status === 'pending' || !s.keyframe_status)
+  ).length
+  const processCount = pending + failed
+  const skipCount = completedCount.value
+
+  if (processCount === 0) {
+    ElMessage.info('没有需要处理的分镜')
+    return
+  }
+
+  confirmDialogData.value = {
+    title: '继续生成未完成项',
+    action: 'continue',
+    processCount,
+    pendingCount: pending,
+    failedCount: failed,
+    skipCount,
+    totalCount: totalCount.value
+  }
+  confirmFormData.value = {
+    apiKeyId: props.apiKeys[0]?.id || '',
+    model: ''
+  }
+  showConfirmDialog.value = true
+}
+
+const handleRetryFailedClick = () => {
+  const failed = failedCount.value
+  if (failed === 0) {
+    ElMessage.info('没有失败的分镜')
+    return
+  }
+
+  confirmDialogData.value = {
+    title: '重试失败项',
+    action: 'retry',
+    processCount: failed,
+    pendingCount: 0,
+    failedCount: failed,
+    skipCount: totalCount.value - failed,
+    totalCount: totalCount.value
+  }
+  confirmFormData.value = {
+    apiKeyId: props.apiKeys[0]?.id || '',
+    model: ''
+  }
+  showConfirmDialog.value = true
+}
+
+const handleConfirmDialogSubmit = () => {
+  if (!confirmFormData.value.apiKeyId || !confirmFormData.value.model) return
+
+  if (confirmDialogData.value.action === 'continue') {
+    emit('continue-generate', confirmFormData.value.apiKeyId, confirmFormData.value.model)
+  } else if (confirmDialogData.value.action === 'retry') {
+    emit('retry-failed', confirmFormData.value.apiKeyId, confirmFormData.value.model)
+  }
+  showConfirmDialog.value = false
+}
 
 // 批量生成
 const showBatchDialog = ref(false)
@@ -586,11 +828,42 @@ const handlePreviewImage = (url) => {
   align-items: center;
   justify-content: center;
   color: #909399;
+
+  &.generating {
+    background: #fdf6ec;
+    color: #e6a23c;
+  }
+
+  &.error {
+    background: #fef0f0;
+    border: 1px solid #fde2e2;
+
+    .error-text {
+      color: #f56c6c;
+      font-weight: 500;
+    }
+
+    .error-message {
+      margin-top: 4px;
+      padding: 4px 8px;
+      background: #fff;
+      border-radius: 4px;
+      color: #606266;
+      font-size: 11px;
+      max-width: 90%;
+      text-align: center;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      cursor: help;
+    }
+  }
 }
 
-.keyframe-placeholder p {
-  margin: 8px 0 0 0;
-  font-size: 13px;
+.confirm-content {
+  .el-descriptions {
+    margin-bottom: 12px;
+  }
 }
 
 :deep(.el-collapse-item__header) {

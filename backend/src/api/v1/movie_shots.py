@@ -38,6 +38,30 @@ async def generate_keyframes(
     task = movie_generate_keyframes.delay(script_id, req.api_key_id, req.model)
     return {"task_id": task.id, "message": "分镜关键帧生成任务已提交"}
 
+@router.post("/scripts/{script_id}/generate-keyframes-continue", summary="继续生成未完成的关键帧")
+async def continue_keyframes(
+    script_id: str,
+    req: KeyframeGenerateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_required)
+):
+    """继续生成未完成和失败的分镜关键帧"""
+    from src.tasks.movie import movie_generate_keyframes_continue
+    task = movie_generate_keyframes_continue.delay(script_id, req.api_key_id, req.model)
+    return {"task_id": task.id, "message": "继续生成关键帧任务已提交"}
+
+@router.post("/scripts/{script_id}/generate-keyframes-retry-failed", summary="重试失败的关键帧")
+async def retry_failed_keyframes(
+    script_id: str,
+    req: KeyframeGenerateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_required)
+):
+    """重新提交失败的分镜关键帧生成任务"""
+    from src.tasks.movie import movie_generate_keyframes_retry_failed
+    task = movie_generate_keyframes_retry_failed.delay(script_id, req.api_key_id, req.model)
+    return {"task_id": task.id, "message": "重试失败关键帧任务已提交"}
+
 @router.post("/shots/{shot_id}/generate-keyframe", summary="生成单个分镜关键帧")
 async def generate_single_keyframe(
     shot_id: str,

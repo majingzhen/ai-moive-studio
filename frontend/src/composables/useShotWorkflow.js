@@ -93,6 +93,74 @@ export function useShotWorkflow(script) {
         }
     }
 
+    const continueKeyframes = async (scriptId, apiKeyId, model, loadScript) => {
+        batchGenerating.value = true
+        try {
+            const response = await movieService.continueKeyframes(scriptId, {
+                api_key_id: apiKeyId,
+                model
+            })
+
+            if (response.task_id) {
+                ElMessage.success('继续生成任务已提交')
+                const { startPolling } = useTaskPoller()
+                startPolling(response.task_id, async (result) => {
+                    batchGenerating.value = false
+                    if (result.failed > 0) {
+                        ElMessage.warning(`继续生成部分完成: 成功 ${result.success}, 失败 ${result.failed}`)
+                    } else {
+                        ElMessage.success(`继续生成完成: 共 ${result.success} 个分镜`)
+                    }
+                    if (script.value?.chapter_id && loadScript) {
+                        await loadScript(script.value.chapter_id, true)
+                    }
+                }, (error) => {
+                    batchGenerating.value = false
+                    ElMessage.error(`继续生成失败: ${error.message}`)
+                })
+            } else {
+                batchGenerating.value = false
+            }
+        } catch (error) {
+            batchGenerating.value = false
+            ElMessage.error('继续生成失败')
+        }
+    }
+
+    const retryFailedKeyframes = async (scriptId, apiKeyId, model, loadScript) => {
+        batchGenerating.value = true
+        try {
+            const response = await movieService.retryFailedKeyframes(scriptId, {
+                api_key_id: apiKeyId,
+                model
+            })
+
+            if (response.task_id) {
+                ElMessage.success('重试失败项任务已提交')
+                const { startPolling } = useTaskPoller()
+                startPolling(response.task_id, async (result) => {
+                    batchGenerating.value = false
+                    if (result.failed > 0) {
+                        ElMessage.warning(`重试部分完成: 成功 ${result.success}, 失败 ${result.failed}`)
+                    } else {
+                        ElMessage.success(`重试完成: 共 ${result.success} 个分镜`)
+                    }
+                    if (script.value?.chapter_id && loadScript) {
+                        await loadScript(script.value.chapter_id, true)
+                    }
+                }, (error) => {
+                    batchGenerating.value = false
+                    ElMessage.error(`重试失败: ${error.message}`)
+                })
+            } else {
+                batchGenerating.value = false
+            }
+        } catch (error) {
+            batchGenerating.value = false
+            ElMessage.error('重试失败')
+        }
+    }
+
     const generateSingleKeyframe = async (shotId, apiKeyId, model, prompt, loadScript) => {
         generatingKeyframes.value.add(shotId)
         try {
@@ -169,6 +237,8 @@ export function useShotWorkflow(script) {
         extractShots,
         extractSingleSceneShots,
         generateKeyframes,
+        continueKeyframes,
+        retryFailedKeyframes,
         generateSingleKeyframe
     }
 }

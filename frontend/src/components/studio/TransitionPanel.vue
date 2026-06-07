@@ -3,7 +3,7 @@
     <div class="panel-header">
       <h3>过渡视频</h3>
       <div class="actions">
-        <el-button 
+        <el-button
           type="primary"
           :loading="creating"
           :disabled="!canCreate"
@@ -11,13 +11,31 @@
         >
           批量创建
         </el-button>
-        <el-button 
+        <el-button
           type="success"
           :loading="generating"
           :disabled="transitions.length === 0"
           @click="handleBatchGenerateClick"
         >
           批量生成视频
+        </el-button>
+        <el-button
+          type="warning"
+          :loading="generating"
+          :disabled="transitions.length === 0 || transitionPendingCount === 0"
+          @click="handleContinueGenerateClick"
+        >
+          继续生成未完成项
+          <el-badge v-if="transitionPendingCount > 0" :value="transitionPendingCount" type="warning" style="margin-left: 4px;" />
+        </el-button>
+        <el-button
+          type="danger"
+          :loading="generating"
+          :disabled="transitions.length === 0 || transitionFailedCount === 0"
+          @click="handleRetryFailedClick"
+        >
+          重试失败项
+          <el-badge v-if="transitionFailedCount > 0" :value="transitionFailedCount" type="danger" style="margin-left: 4px;" />
         </el-button>
       </div>
     </div>
@@ -33,6 +51,13 @@
         >
           <div class="transition-header">
             <span class="transition-number">过渡 {{ transition.order_index }}</span>
+            <el-tag
+              :type="getTransitionStatusType(transition)"
+              size="small"
+              style="margin-left: 4px;"
+            >
+              {{ getTransitionStatusLabel(transition) }}
+            </el-tag>
             <div class="transition-actions">
               <el-button
                 v-if="!transition.video_url"
@@ -237,6 +262,74 @@
       </template>
     </el-dialog>
 
+    <!-- 批量操作确认对话框 -->
+    <el-dialog
+      v-model="showBatchConfirmDialog"
+      :title="batchConfirmData.title"
+      width="500px"
+    >
+      <div class="confirm-content">
+        <el-descriptions :column="1" border>
+          <el-descriptions-item label="本次处理">
+            <el-tag type="success">{{ batchConfirmData.processCount }} 条</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item v-if="batchConfirmData.pendingCount > 0" label="  未生成">
+            {{ batchConfirmData.pendingCount }} 条
+          </el-descriptions-item>
+          <el-descriptions-item v-if="batchConfirmData.failedCount > 0" label="  失败">
+            <el-tag type="danger" size="small">{{ batchConfirmData.failedCount }} 条</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="跳过已完成">
+            <el-tag type="info">{{ batchConfirmData.skipCount }} 条</el-tag>
+          </el-descriptions-item>
+          <el-descriptions-item label="总计">
+            {{ batchConfirmData.totalCount }} 条
+          </el-descriptions-item>
+        </el-descriptions>
+
+        <el-form :model="batchConfirmFormData" label-width="100px" style="margin-top: 16px;">
+          <el-form-item label="API Key">
+            <el-select v-model="batchConfirmFormData.apiKeyId" placeholder="请选择API Key" style="width: 100%">
+              <el-option
+                v-for="key in apiKeys"
+                :key="key.id"
+                :label="`${key.name} (${key.provider})`"
+                :value="key.id"
+              />
+            </el-select>
+          </el-form-item>
+          <el-form-item label="视频模型">
+            <el-select
+              v-model="batchConfirmFormData.videoModel"
+              placeholder="选择模型"
+              style="width: 100%"
+              :loading="loadingBatchConfirmModels"
+              filterable
+              allow-create
+              default-first-option
+            >
+              <el-option
+                v-for="model in batchConfirmModelOptions"
+                :key="model"
+                :label="model"
+                :value="model"
+              />
+            </el-select>
+          </el-form-item>
+        </el-form>
+      </div>
+      <template #footer>
+        <el-button @click="showBatchConfirmDialog = false">取消</el-button>
+        <el-button
+          type="primary"
+          @click="handleBatchConfirmSubmit"
+          :disabled="!batchConfirmFormData.apiKeyId || !batchConfirmFormData.videoModel"
+        >
+          确定
+        </el-button>
+      </template>
+    </el-dialog>
+
     <!-- 编辑提示词对话框 -->
     <el-dialog
       v-model="showEditPromptDialog"
@@ -412,6 +505,8 @@ const {
   loadTransitions,
   createTransitions,
   generateTransitionVideos,
+  continueTransitionVideos,
+  retryFailedTransitionVideos,
   updateTransitionPrompt,
   generateSingleVideo,
   deleteTransition
@@ -473,6 +568,136 @@ const regeneratingPromptIds = ref(new Set())
 const canCreate = computed(() => {
   return props.apiKeys && props.apiKeys.length > 0
 })
+
+// 过渡状态统计
+const transitionCompletedCount = computed(() => transitions.value.filter(t => t.video_url || t.status === 'completed').length)
+const transitionFailedCount = computed(() => transitions.value.filter(t => t.status === 'failed').length)
+const transitionPendingCount = computed(() => transitions.value.filter(t =>
+  !t.video_url && t.status !== 'completed' && t.status !== 'processing'
+).length)
+const transitionProcessingCount = computed(() => transitions.value.filter(t => t.status === 'processing').length)
+
+// 状态标签
+const getTransitionStatusLabel = (transition) => {
+  if (transition.video_url || transition.status === 'completed') return '已完成'
+  switch (transition.status) {
+    case 'processing': return '生成中'
+    case 'failed': return '失败'
+    case 'pending': return '未生成'
+    default: return '未生成'
+  }
+}
+
+const getTransitionStatusType = (transition) => {
+  if (transition.video_url || transition.status === 'completed') return 'success'
+  switch (transition.status) {
+    case 'processing': return 'warning'
+    case 'failed': return 'danger'
+    case 'pending': return 'info'
+    default: return 'info'
+  }
+}
+
+// 批量确认对话框
+const showBatchConfirmDialog = ref(false)
+const batchConfirmData = ref({
+  title: '',
+  action: '', // 'continue' or 'retry'
+  processCount: 0,
+  pendingCount: 0,
+  failedCount: 0,
+  skipCount: 0,
+  totalCount: 0
+})
+const batchConfirmFormData = ref({
+  apiKeyId: '',
+  videoModel: 'veo3.1-components'
+})
+const batchConfirmModelOptions = ref([])
+const loadingBatchConfirmModels = ref(false)
+
+watch(() => batchConfirmFormData.value.apiKeyId, async (newKeyId) => {
+  if (!newKeyId) {
+    batchConfirmModelOptions.value = []
+    batchConfirmFormData.value.videoModel = 'veo_3_1-fast'
+    return
+  }
+
+  loadingBatchConfirmModels.value = true
+  try {
+    const models = await api.get(`/api-keys/${newKeyId}/models?type=video`)
+    batchConfirmModelOptions.value = models || []
+    if (batchConfirmModelOptions.value.length > 0) {
+      batchConfirmFormData.value.videoModel = batchConfirmModelOptions.value[0]
+    }
+  } catch (error) {
+    batchConfirmModelOptions.value = ['veo_3_1-fast']
+    batchConfirmFormData.value.videoModel = 'veo_3_1-fast'
+  } finally {
+    loadingBatchConfirmModels.value = false
+  }
+})
+
+const handleContinueGenerateClick = () => {
+  const pending = transitions.value.filter(t => t.status === 'pending' && !t.video_url).length
+  const failed = transitionFailedCount.value
+  const processCount = pending + failed
+  const skipCount = transitionCompletedCount.value
+
+  if (processCount === 0) {
+    ElMessage.info('没有需要处理的过渡视频')
+    return
+  }
+
+  batchConfirmData.value = {
+    title: '继续生成未完成项',
+    action: 'continue',
+    processCount,
+    pendingCount: pending,
+    failedCount: failed,
+    skipCount,
+    totalCount: transitions.value.length
+  }
+  batchConfirmFormData.value = {
+    apiKeyId: props.apiKeys[0]?.id || '',
+    videoModel: 'veo3.1-components'
+  }
+  showBatchConfirmDialog.value = true
+}
+
+const handleRetryFailedClick = () => {
+  const failed = transitionFailedCount.value
+  if (failed === 0) {
+    ElMessage.info('没有失败的过渡视频')
+    return
+  }
+
+  batchConfirmData.value = {
+    title: '重试失败项',
+    action: 'retry',
+    processCount: failed,
+    pendingCount: 0,
+    failedCount: failed,
+    skipCount: transitions.value.length - failed,
+    totalCount: transitions.value.length
+  }
+  batchConfirmFormData.value = {
+    apiKeyId: props.apiKeys[0]?.id || '',
+    videoModel: 'veo3.1-components'
+  }
+  showBatchConfirmDialog.value = true
+}
+
+const handleBatchConfirmSubmit = async () => {
+  if (!batchConfirmFormData.value.apiKeyId || !batchConfirmFormData.value.videoModel) return
+
+  if (batchConfirmData.value.action === 'continue') {
+    await continueTransitionVideos(props.scriptId, batchConfirmFormData.value.apiKeyId, batchConfirmFormData.value.videoModel)
+  } else if (batchConfirmData.value.action === 'retry') {
+    await retryFailedTransitionVideos(props.scriptId, batchConfirmFormData.value.apiKeyId, batchConfirmFormData.value.videoModel)
+  }
+  showBatchConfirmDialog.value = false
+}
 
 // 监听API Key变化加载模型
 watch(() => createFormData.value.apiKeyId, async (newKeyId) => {
@@ -1023,6 +1248,12 @@ const handleDelete = async (transition) => {
   display: flex;
   justify-content: flex-end;
   margin-bottom: 8px;
+}
+
+.confirm-content {
+  .el-descriptions {
+    margin-bottom: 12px;
+  }
 }
 
 .transition-placeholder {

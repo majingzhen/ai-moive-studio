@@ -193,6 +193,30 @@ async def generate_transition_videos(
     task = movie_generate_transition_videos.delay(script_id, req.api_key_id, req.video_model)
     return {"task_id": task.id, "message": "过渡视频生成任务已提交"}
 
+@router.post("/scripts/{script_id}/generate-transition-videos-continue", summary="继续生成未完成的过渡视频")
+async def continue_transition_videos(
+    script_id: str,
+    req: TransitionGenerateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_required)
+):
+    """继续生成未完成和失败的过渡视频"""
+    from src.tasks.movie import movie_generate_transition_videos_continue
+    task = movie_generate_transition_videos_continue.delay(script_id, req.api_key_id, req.video_model)
+    return {"task_id": task.id, "message": "继续生成过渡视频任务已提交"}
+
+@router.post("/scripts/{script_id}/generate-transition-videos-retry-failed", summary="重试失败的过渡视频")
+async def retry_failed_transition_videos(
+    script_id: str,
+    req: TransitionGenerateRequest,
+    db: AsyncSession = Depends(get_db),
+    current_user: User = Depends(get_current_user_required)
+):
+    """重新提交失败的过渡视频生成任务"""
+    from src.tasks.movie import movie_generate_transition_videos_retry_failed
+    task = movie_generate_transition_videos_retry_failed.delay(script_id, req.api_key_id, req.video_model)
+    return {"task_id": task.id, "message": "重试失败过渡视频任务已提交"}
+
 @router.post("/transitions/{transition_id}/generate-video", summary="生成单个过渡视频")
 async def generate_single_transition_video(
     transition_id: str,

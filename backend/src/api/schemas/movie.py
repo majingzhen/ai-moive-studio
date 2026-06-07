@@ -25,6 +25,8 @@ class MovieShotBase(BaseModel):
     dialogue: Optional[str] = None
     characters: Optional[List[str]] = None
     keyframe_url: Optional[str] = None
+    keyframe_status: Optional[str] = "pending"
+    keyframe_error_message: Optional[str] = None
     
     @field_validator("scene_id", mode="before")
     @classmethod
